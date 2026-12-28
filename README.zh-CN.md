@@ -1,46 +1,63 @@
 # CreaseRay
 
-[打开工作台，折出一片海](https://roamloop.github.io/creaseray/#zh) · [English](README.md)
+[打开转角影棚](https://roamloop.github.io/creaseray/#zh) · [English](README.md)
 
-打印一张纸，沿中线折起。把一只眼睛移到标记的位置，缸沿就接成了一条直线，蝠鲼的翅膀伸出了玻璃。
+把照片拖进去，看主体探出街角大屏。想把它摆上书桌，打印一张纸，沿中线折起来。
 
-[![纸卡模拟画面。纸张展开时缸沿折弯，重新折起后画面在指定视点对齐。](docs/fold.gif)](https://roamloop.github.io/creaseray/#zh)
+[![脚本生成的双屏和纸卡预览。蝠鲼游过窗框，同一幅画折成桌面水族箱。](docs/fold.gif)](https://roamloop.github.io/creaseray/#zh)
 
-左右拖动画面，看一眼折痕两边发生了什么。也可以拖入自己的 PNG、JPG、WebP 或纯几何 OBJ，直接在浏览器里渲染。点「保存交互小样」会得到一个内嵌素材和尺寸、断网也能打开的 HTML 文件。
+## 先试自己的图
 
-## 在本地试一次
+浏览器能打开 JPG、PNG、WebP 和不带贴图的 OBJ。左右拖动画面看远近变化，停在合适的一帧再导出。照片只在本机处理。
 
-下载 [creaseray.mjs](https://raw.githubusercontent.com/roamloop/creaseray/main/creaseray.mjs)，在文件所在目录运行。只用 Node.js 22 或更新版本，海水、小鱼和蝠鲼都画在这个脚本里。
+- **破框**适合产品、宠物和透明底图。主体探到窗沿前方。如果边缘少了一块，点「修边」，在要保留和要移除的区域各画一小笔，再点「应用」。
+- **全景窗**让风景铺满窗口。在「位置与构图」里移动取景范围。照片里有很多直线时，可以调低景深视差。
+- **原图**保留完整画幅。海报上的文字和标识要精确对位时用这一档。
+
+前两种模式用照片里的线索估计起伏，拍不到的背面仍然看不到。要绕着物体转动，试试 [bob 的旗帜网格](https://github.com/Bndrwe/bob/blob/689603988d84789473f795b675bbe93106859ee0/tools/gpu/scenes/flag.obj)。可以改正面朝向、转角和材质。
+
+## 怎么导出
+
+| 要交付什么 | 操作 |
+| --- | --- |
+| 一条短片 | 导入照片或模型，选「导出 → 6 秒三镜短片」。前两秒是水族箱，接着是你的作品，最后折成纸卡。短片使用内置舞台。 |
+| 可继续编辑的网页 | 「交互网页」把画面、场地参数和编辑器存成一个 HTML 文件。双击即可离线打开，拿到文件的人也能拿到素材。 |
+| 一张桌面纸卡 | 切到「折纸」，暂停后导出 PDF。默认纸卡按实际大小打印，先量 50 mm 标尺，再沿外侧标记裁切。 |
+| 给播放器的文件 | 选「展开片源」，导出「LED 条带」PNG 或「6 秒条带视频」。按左屏宽度分割，左右等高。片源里没有夜景建筑和控制条。 |
+
+默认纸卡的两边向自己折成直角。从折痕中点起向右 46 mm、向上 26 mm、向观众方向 278 mm，用一只眼或手机镜头看。给大屏做的 PDF 是缩比小样。
+
+## 单文件命令行
+
+下载 [creaseray.mjs](https://raw.githubusercontent.com/roamloop/creaseray/main/creaseray.mjs)，在可写目录用 Node.js 22 或更高版本运行，无需安装依赖。
 
 ```sh
-node creaseray.mjs --try
+node creaseray.mjs --wall --open
 ```
 
-打开 `crease/preview.html`，也可以在命令里加 `--open`。每次运行都会新建目录。点「展开」「折起」「视点」看三种角度，方向键移动，Home 键回到观看点。
-
-### 用一张 A4 纸试折
-
-1. 按**实际尺寸**打印 `crease/fold.pdf`，先量一量图中的 50 毫米标尺。用美式信纸时给命令加 `--letter`。
-2. 对准外侧标记裁切，沿中间两个刻度折叠，左右外缘都朝自己靠近，两半成直角。
-3. 从折痕中点向右 46 毫米、向上 26 毫米，再朝自己量 278 毫米。把一只眼睛或手机镜头放在这里。
-
-[两边接上了吗？](https://github.com/roamloop/creaseray/issues/new) 留下纸张尺寸、标尺读数和偏移方向就够了，无需照片或地址。
-
-## 让画面绕过街角
-
-在工作台选择「转角屏」，点「编辑尺寸」，填好一块屏的实测数据，导出参数。下次换片时直接复用。
+首次运行在 `crease/` 里生成 `preview.html`、`strip.png`、`fold.pdf` 和 `rig.json`。每次生成新文件夹。用 `--try` 生成折纸蝠鲼，用 `--letter` 切换到 US Letter 纸型。
 
 ```sh
 node creaseray.mjs --wall --art poster.png --out first
-node creaseray.mjs --rig first/rig.json --art second.png --out second
+node creaseray.mjs --rig first/rig.json --mode pop --art second.png --out second
+node creaseray.mjs --wall --art valley.png --mode portal --depth 0.65 --frames 180 --out panorama
+node creaseray.mjs --wall --art flag.obj --metal titanium --frames 72 --out flag
 ```
 
-第一条命令使用示例屏，第二条沿用同一场地。`strip.png` 是给播放器的展开图，`fold.pdf` 是缩比纸样，`preview.html` 用来换角度看，`rig.json` 留给下一次换片。
+传入实测场地时，单张 PNG 默认使用 `fit`。指定 `--mode auto` 可自动选择构图。固定了 `window` 的画幅始终按指定尺寸投影。已有视频帧放进 `--art frames/`，同尺寸 PNG 按文件名排序，首帧用于小样。
+
+180 帧可以用本地编码器合成一条每秒 30 帧的六秒片源。
+
+```sh
+ffmpeg -framerate 30 -i panorama/frames/%04d.png -c:v libx264 -pix_fmt yuv420p panorama.mp4
+```
+
+浏览器按原尺寸导出条带视频需要 WebCodecs 和支持当前尺寸的 AVC 编码器。总宽或高度是奇数，或尺寸超过编码能力时，请保留 PNG 序列。旧设备导出场景视频或三镜短片时可能改用实时录制，录制期间保持页面在前台。
 
 <details>
-<summary>投影原理和场地文件示例</summary>
+<summary>怎么量一块真实的转角屏</summary>
 
-先找到每个输出像素在两块屏上的位置，从观察点向它连线，看这条线穿过虚拟画面的哪个位置。把那里的颜色填回屏幕，两块屏上的线条就会在这个视点接起来。
+点「屏幕设置」填入两侧发光区尺寸和视点，导出场地参数，下次换图可以复用。
 
 ```json
 {
@@ -49,65 +66,44 @@ node creaseray.mjs --rig first/rig.json --art second.png --out second
 }
 ```
 
-示例是一处向外凸的街角。以折痕中点为原点，视点三项依次向右、向上、朝观众，距离单位为毫米。`bend` 写总转角，正值表示两边朝观众折起。
+长度单位是毫米。原点在折痕中点，视点三项依次向右、向上、向观众。两侧外缘向观众折时角度为正，填写总转角度数。两侧宽度都不含接缝暗边，暗边宽度分别写进 `gap`。接缝会挡掉部分画面，不会增加空白像素列。
 
-两侧从折痕到发光区域之间的暗边分别写进 `gap`，宽度只算发光部分。暗边会遮住一小段图。`pixels` 依次记录左宽、右宽、共同高度。示例展开图宽 3,584 像素，前 1,280 列给左边，剩余 2,304 列给右边，两面都高 1,536 像素。中间不用补空白列。
+例子中展开图为 3584 × 1536，前 1280 列给左屏，其余给右屏。仅在指定 900 × 600 mm 虚拟画幅时填写 `"window": [900, 600]`。也可以使用[具名字段](SKILL.md#copy-the-measurements)。两块等高平面在同一条边相接，从指定视点看才会对齐。点眼睛图标可以移到侧面检查。
 
-平面图默认等比放入可视范围，再缩小 3%。只有明确指定虚拟画面为 900 × 600 毫米时，才写 `"window": [900, 600]`。本地文件也可以用 [MCP 的具名格式](SKILL.md)，写出时保留原有的数组顺序。
+用 `--pair` 在本机两窗口排练。`--pair --bind IP` 允许局域网内能访问该会话的人复制素材。现场试播时还要检查同步、亮度与屏体映射。
 
 </details>
 
-### 换成立体模型或连续画面
+## 让助手换图
 
-将 [bob 的旗面示例](https://github.com/Bndrwe/bob/blob/689603988d84789473f795b675bbe93106859ee0/tools/gpu/scenes/flag.obj) 保存为 `flag.obj`，或换成自己从 [bob](https://github.com/Bndrwe/bob) 导出的 OBJ，运行一行命令。
-
-```sh
-node creaseray.mjs --art flag.obj --out flag
-```
-
-加 `--frames 72` 可导出转台动画。已有视频素材时，先准备一组同尺寸 PNG，用前置零给帧编号。纸样用首帧。需要 MP4 时可用 FFmpeg 合成。
-
-```sh
-node creaseray.mjs --rig first/rig.json --art source-pngs --out film
-ffmpeg -framerate 24 -i film/frames/%04d.png -c:v libx264 -pix_fmt yuv420p film.mp4
-```
-
-用 `--pair` 在本机开两个窗口排练。加 `--bind IP` 后，能访问会话的人可以复制素材，只适合可信局域网。
-
-## 让助手给同一块屏换图
-
-把场地参数固定在本机的 MCP 服务里。在客户端填入以下 stdio 配置，替换四个路径，把 `poster.png` 放进素材目录。
+在 MCP 客户端里配置 stdio，用自己的绝对路径替换下方示例，先建好素材目录。`--wall` 固定巨幕预设。调用 `creaseray_render` 时只传 `{"asset":"poster.png"}`。
 
 ```json
 {
   "mcpServers": {
     "creaseray": {
       "command": "node",
-      "args": ["/path/creaseray.mjs", "--mcp", "--rig", "/path/rig.json", "--assets", "/path/art", "--out", "/path/proofs"]
+      "args": ["/project/creaseray.mjs", "--mcp", "--wall", "--assets", "/project/art", "--out", "/project/proofs"]
     }
   }
 }
 ```
 
-调用 `creaseray_render` 时只传 `{"asset":"poster.png"}`。换场地时重启服务。客户端会收到本地路径、尺寸、切分列、视点和 PNG 小样。客户端配置决定模型能看到哪些结果。
-
-不加 `--rig` 时，传 `{}` 可生成纸卡，或按 [具名字段示例](SKILL.md) 传入实测参数。素材只传文件名。有终端权限的助手也可以直接读取同目录的 `SKILL.md`。在项目里执行 `git clone https://github.com/roamloop/creaseray.git .claude/skills/creaseray` 后，便可在 Claude Code 中用 `/creaseray` 请求一份小样。
+- 实测场地把 `"--wall"` 换成 `"--rig", "/project/rig.json"`。需要自动构图再加 `"--mode", "auto"`。需要导出 72 帧再加 `"--frames", "72"`。这些都在启动服务时指定。
+- 不固定场地时，传 `{}` 可试折纸示例，也可以[按名称传尺寸](SKILL.md#copy-the-measurements)。支持终端的助手可读取 [SKILL.md](SKILL.md)。
+- 客户端会拿到本地路径、尺寸、分屏位置和小图。用私人素材前先查看客户端的数据分享设置。
 
 <details>
-<summary>为什么建议固定场地？</summary>
+<summary>为什么建议固定场地</summary>
 
-在本机通过 stdio 逐一加载 88 份合成场地文件，88 张展开图均与参考渲染一致。这一步没有调用语言模型。真实屏幕仍需试播。
-
-另一次回归在同一批已知题上各跑一次。数组改为具名字段后，原生工具调用从 **10/16 到 16/16**（`gpt-5.4`、`gpt-5.4-mini` 各 8 次），`gpt-5.4-mini-2026-03-17` 按文字输出 JSON 从 **13/16 到 11/16**。一次仍把右屏宽和共同高度写反，四次填错了画幅。32 次都生成了图片，包括这五张错误结果。模型名取自第三方兼容端返回（`third_party_compatible`），结果仅覆盖这次配置。
+88 份合成场地逐一通过本机 stdio 客户端回放，展开图与参考渲染一致。此前另一次已知题单次对照把数组改为具名字段，原生工具调用从 **10/16 到 16/16**，纯文字 JSON 从 **13/16 到 11/16**。四次填错画幅，一次写反宽高。数据来自第三方兼容端（`third_party_compatible`，`gpt-5.4` 和 `gpt-5.4-mini`，文字组 `gpt-5.4-mini-2026-03-17`），只覆盖这次配置。
 
 </details>
 
-## 适用范围
+## 处理范围
 
-两块等高平面、一个观看点。照片仍在虚拟平面上。折纸和大屏示例均为模拟，实际转角形状、色彩、播放格式和同步要在现场核对。
+命令行读取 8 位非交错 PNG 和最多 8 万个三角形的 OBJ。凹多边形请先三角化。只读取几何体，忽略外部纹理和材质。单图最多 3200 万像素，单边最多 16384 像素，序列 2 至 600 帧，合计最多 10.24 亿像素。
 
-命令行读取 8 位非交错静态 PNG 和最多 8 万个三角形的 OBJ。凹多边形请先三角化。渲染器只取几何体，忽略外部纹理和材质，透明区域衬深色。单图最多 32 兆像素，每边最多 16,384 像素，序列支持 2–600 帧、合计最多 1,024 兆像素。
+运行 `node --test` 可离线检查投影、图像、文件、MCP 与本机双屏排练。
 
-运行 `node --test` 可检查投影、文件处理、MCP 与本地双屏排练。
-
-[Apache-2.0](LICENSE) · 蝠鲼、海水、小鱼与阴影均由脚本生成。
+[Apache-2.0](LICENSE) · 水族箱、城市和折纸场景都由脚本绘制。

@@ -1,46 +1,63 @@
 # CreaseRay
 
-[Fold an ocean in your browser](https://roamloop.github.io/creaseray/#en) · [中文](README.zh-CN.md)
+[Open the corner studio](https://roamloop.github.io/creaseray/#en) · [中文](README.zh-CN.md)
 
-Print one sheet. Bend the two halves toward you. From the right spot, the tank straightens out and a ray swims past the glass.
+Drag in a photo. Watch it reach past the edge of a corner screen. Print the same illusion on one sheet and fold it on your desk.
 
-[![Simulated view of a spotted ray on a sheet that unfolds and refolds.](docs/fold.gif)](https://roamloop.github.io/creaseray/#en)
+[![A manta ray swims out over a corner screen, then appears on a folded print. Both views are rendered locally.](docs/fold.gif)](https://roamloop.github.io/creaseray/#en)
 
-Drag the picture sideways to see the trick. Drop in a PNG, JPG, WebP or plain OBJ to try it with your own work. The browser renders it locally. **Save interactive proof** creates a self-contained HTML file with your artwork and dimensions.
+## Start with your own image
 
-## Ten seconds on a laptop
+Drop a JPG, PNG, WebP or plain OBJ into the browser. Drag across the preview to move the light and relief. Pause to frame a still. The image stays on your device.
 
-Download [creaseray.mjs](https://raw.githubusercontent.com/roamloop/creaseray/main/creaseray.mjs) into a folder. Run it there with Node.js 22 or newer. That's the whole renderer, including the scene.
+- **Pop-out** lifts the subject over the rim. Try a cutout or a product against a simple background. If a paw or label disappears, open **Refine**, mark a little of what to keep and what to remove, then apply.
+- **Portal** fills the corner with a landscape. Move the crop under **Framing**. A light touch on the parallax slider helps with straight buildings and text.
+- **Fit** preserves the whole rectangle on the measured image plane. Choose this for artwork with type that must line up exactly.
+
+The first two modes estimate depth from the picture. They cannot reveal a hidden side. To turn a solid object, drop in a mesh such as [this flag from bob](https://github.com/Bndrwe/bob/blob/689603988d84789473f795b675bbe93106859ee0/tools/gpu/scenes/flag.obj). Change its front axis, angle and finish.
+
+## Take something away
+
+| What you want | Where to look |
+| --- | --- |
+| A quick film | After loading a photo or OBJ, choose **Export → 6-second short**. It cuts from the aquarium to your artwork and then folds the print. The short uses the two built-in stages. |
+| A file to reopen | **Interactive page** saves the editor, image and dimensions in one offline HTML file. Anyone with that file gets the artwork. |
+| A folded print | Choose **Paper**, pause and export **Print & fold**. Print the default card at actual size, check the 50 mm rule and trim on the outer marks. |
+| The actual pixels | Choose **Strip** and export the PNG or a **6-second strip**. Split at the left width. Both halves have the same height. The city and playback controls stay out of these files. |
+
+For the default **paper** rig, bend the sides toward you to a right angle. From the crease midpoint, place one eye **46 mm right, 26 mm up and 278 mm toward you**. Try a phone camera. A PDF made for a large sign is a scale model.
+
+## One file for the CLI
+
+Download [creaseray.mjs](https://raw.githubusercontent.com/roamloop/creaseray/main/creaseray.mjs). Use Node.js 22 or later in a writable folder. No install step.
 
 ```sh
-node creaseray.mjs --try
+node creaseray.mjs --wall --open
 ```
 
-Open `crease/preview.html` or run with `--open`. Each run creates a new folder. Pick **Flat**, **Fold** and **Eye view** to compare the printed image, a view from the side and the intended illusion. The arrow keys move the camera. Home brings it back.
-
-### Fold the print
-
-1. Print `crease/fold.pdf` on A4 at **actual size**. For US Letter add `--letter`. Measure the 50 mm line before trimming.
-2. Cut on the outer marks. Fold through the middle marks. Bring both outside edges toward you to form a right angle.
-3. Measure from the middle of the crease. Put one eye **46 mm right, 26 mm above and 278 mm toward you**. A phone camera works too.
-
-[Did the two sides line up?](https://github.com/roamloop/creaseray/issues/new) Paper size, ruler reading and which edge was off are enough. You can leave out photos and locations.
-
-## Take a picture around a corner
-
-Pick **LED wall** in the browser. Enter the new dimensions under **Edit dimensions** and save the rig. Reuse it for the next picture.
+The first run writes `crease/preview.html`, `strip.png`, `fold.pdf` and `rig.json`. Each run gets a new folder. Use `--try` for the paper ray or `--letter` for US Letter.
 
 ```sh
 node creaseray.mjs --wall --art poster.png --out first
-node creaseray.mjs --rig first/rig.json --art second.png --out second
+node creaseray.mjs --rig first/rig.json --mode pop --art second.png --out second
+node creaseray.mjs --wall --art valley.png --mode portal --depth 0.65 --frames 180 --out panorama
+node creaseray.mjs --wall --art flag.obj --metal titanium --frames 72 --out flag
 ```
 
-Send `strip.png` to the player. Use `fold.pdf` as a scale model, `preview.html` to inspect the view and `rig.json` to change the art without retyping measurements.
+With a measured rig, a single PNG defaults to `fit`. Use `--mode auto` to let the renderer pick. A measured `window` always locks the plane. To play existing footage, use `--art frames/` with equal-size PNGs in filename order. The first supplies the proof.
+
+For a six-second 30 fps master, encode the 180 projected frames with an optional local encoder.
+
+```sh
+ffmpeg -framerate 30 -i panorama/frames/%04d.png -c:v libx264 -pix_fmt yuv420p panorama.mp4
+```
+
+A browser needs WebCodecs and a compatible AVC encoder for a native-size strip. For odd dimensions or unsupported sizes, keep the PNGs. A scene preview or short may use a live recording on older devices. Keep that tab visible.
 
 <details>
-<summary>How the geometry works · example rig</summary>
+<summary>Measure a real corner</summary>
 
-Each output pixel has a position on one of the two panels. Trace the line from the viewer through that point to a virtual image plane. Sampling the picture there makes straight lines meet across the fold from that one viewpoint.
+In **Screen setup**, enter active panel sizes and viewing position. Save the JSON for the next artwork. A controller needs the actual pixel split.
 
 ```json
 {
@@ -49,65 +66,45 @@ Each output pixel has a position on one of the two panels. Trace the line from t
 }
 ```
 
-This example faces outward. Distances are in millimetres from the crease midpoint. Eye coordinates go right, up and toward the audience. Positive bend brings the outer edges toward you. Use the total turn in degrees.
+Measurements are in millimetres. From the crease midpoint, the axes go right, up and toward the audience. Positive bend brings the outside edges toward you. Use the total turn in degrees. Widths exclude unlit material at the hinge. Enter those two distances in `gap`. The gap hides a slice of the image without inserting extra pixels.
 
-Active widths exclude the strip of unlit material on each side of the hinge. Record those two distances in `gap`. A nonzero gap hides a slice of the picture. `pixels` stores left width, right width and common height. Here, send the first 1,280 of 3,584 columns to the left, the rest to the right. Both are 1,536 pixels tall. No filler columns.
+The first 1,280 columns of this 3,584 × 1,536 strip go left. Set `"window": [900, 600]` only for a specified 900 × 600 mm virtual image plane. You can also import [named fields](SKILL.md#copy-the-measurements). Two flat panels meet at one crease. The projection lines up from one eye position. Use the eye button to inspect the distortion from the side.
 
-By default a flat image retains its aspect ratio and a 3% scale margin. Set `"window": [900, 600]` only if the design calls for an exact 900 × 600 mm virtual plane. The file reader also accepts the [named fields](SKILL.md) used by MCP. The writer keeps the original array format.
+Run `--pair` for a two-window rehearsal on localhost. With `--pair --bind IP` anyone who can reach the session can copy the artwork. Check timing, brightness and the screen map on site.
 
 </details>
 
-### Bring a mesh or a sequence
-
-Save [bob’s flag mesh](https://github.com/Bndrwe/bob/blob/689603988d84789473f795b675bbe93106859ee0/tools/gpu/scenes/flag.obj) as `flag.obj` or use your own OBJ export from [bob](https://github.com/Bndrwe/bob). Run one line.
-
-```sh
-node creaseray.mjs --art flag.obj --out flag
-```
-
-Add `--frames 72` for a turntable. For footage, put equal-size PNGs in a folder, numbered with leading zeroes. The first frame supplies the print proof. FFmpeg is optional.
-
-```sh
-node creaseray.mjs --rig first/rig.json --art source-pngs --out film
-ffmpeg -framerate 24 -i film/frames/%04d.png -c:v libx264 -pix_fmt yuv420p film.mp4
-```
-
-Use `--pair` for a two-window rehearsal on localhost. With `--pair --bind IP` anyone who can reach that session can copy the art. Keep rehearsals on a trusted network.
-
 ## Let an agent change the artwork
 
-Start a stdio MCP server with a measured rig. Replace all four paths in your client settings. Put `poster.png` in the art folder.
+Use this stdio MCP configuration with your own absolute paths. Make the artwork folder first. The wall preset keeps the geometry fixed. Call `creaseray_render` with `{"asset":"poster.png"}`.
 
 ```json
 {
   "mcpServers": {
     "creaseray": {
       "command": "node",
-      "args": ["/path/creaseray.mjs", "--mcp", "--rig", "/path/rig.json", "--assets", "/path/art", "--out", "/path/proofs"]
+      "args": ["/project/creaseray.mjs", "--mcp", "--wall", "--assets", "/project/art", "--out", "/project/proofs"]
     }
   }
 }
 ```
 
-Call `creaseray_render` with `{"asset":"poster.png"}`. This keeps the venue fixed until restart. The client receives local paths, size, split column, viewing point and a small PNG. Your client decides what the model sees.
-
-Without `--rig`, use `{}` for the paper demo or pass the [named measurement example](SKILL.md). Supply a basename for the artwork. For a shell-based agent, keep `SKILL.md` beside the script. To install as a Claude Code project skill, run `git clone https://github.com/roamloop/creaseray.git .claude/skills/creaseray` in your project and ask `/creaseray` to make a proof.
+- Replace `"--wall"` with `"--rig", "/project/rig.json"` for a measured venue. Add `"--mode", "auto"` to opt a photo into the effects. Add `"--frames", "72"` for numbered animation frames. These are host settings.
+- Omit both rig options for the paper demo with `{}` or a [named request](SKILL.md#copy-the-measurements). See [SKILL.md](SKILL.md) for a shell agent.
+- The client gets local paths, dimensions, a split point and a small PNG. Check what your agent shares before using private work.
 
 <details>
 <summary>Why pin a venue?</summary>
 
-We replayed 88 synthetic rigs through a local stdio client with no language model. All 88 strips matched the reference render. This checks the file path from rig to pixels. A physical screen still needs a test frame.
-
-In a separate one-pass regression on familiar cases, replacing positional arrays with named fields changed native function calls from **10/16 to 16/16** (eight each on `gpt-5.4` and `gpt-5.4-mini`). Text JSON on `gpt-5.4-mini-2026-03-17` went from **13/16 to 11/16**. One response still swapped width and height. Four chose the wrong image plane. All 32 new calls rendered, including the five incorrect strips. These are reported IDs from a third-party compatible endpoint (`third_party_compatible`). They measure this setup only.
+The same 88 synthetic venue files produced the reference strips through a local stdio client. In an earlier one-pass comparison on familiar cases, changing arrays to named fields moved native function calls from **10/16 to 16/16**. Text JSON went from **13/16 to 11/16**. Four responses set the wrong image plane and one swapped width and height. These third-party compatible endpoint results (`third_party_compatible`, `gpt-5.4` and `gpt-5.4-mini`, text arm `gpt-5.4-mini-2026-03-17`) describe that setup only.
 
 </details>
 
-## Working limits
+## Limits and tests
 
-Two flat panels of equal height, one viewing point. A photo stays flat on the virtual plane. The example wall and fold are simulations. Check the venue’s corner, colour, playback format and synchronisation on site.
+The CLI accepts non-interlaced 8-bit PNGs and plain OBJ geometry up to 80,000 triangles. Triangulate concave faces before export. Textures and materials are ignored. Allow up to 32 megapixels per image, 16,384 px per side, and 2–600 frames within 1,024 megapixels total.
 
-The CLI reads non-interlaced 8-bit PNGs and geometry from OBJ files up to 80,000 triangles. Triangulate concave faces first. External textures and materials are ignored. Transparency gets a dark backing. Allow up to 32 megapixels per image, 16,384 pixels per side and 2–600 frames within a 1,024-megapixel sequence budget.
+Run `node --test` for offline projection, image, file, MCP and loopback checks.
 
-Run `node --test` for projection, file, MCP and loopback checks.
+[Apache-2.0](LICENSE) · The aquarium, city and paper views are generated by the script.
 
-[Apache-2.0](LICENSE) · The ray, fish, water and shadows are drawn by the script.

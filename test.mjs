@@ -388,3 +388,334 @@ test("CLI --rig reads both file shapes, including a fixed physical window", (t) 
   for (const file of ["strip.png", "fold.pdf", "preview.html"])
     assert.deepEqual(readFileSync(join(r, "named", file)), readFileSync(join(r, "legacy", file)));
 });
+
+// Synthetic colours make these checks independent of a photo library.
+function medallion(alpha = false, transparentRGB = 0) {
+  const raw = new Uint32Array(128 * 128).fill(alpha ? transparentRGB : 0xfffafafa);
+  for (let y = 0; y < 128; y++)
+    for (let x = 0; x < 128; x++) {
+      const r = Math.hypot(x - 63.5, y - 63.5);
+      if (r < 44) raw[y * 128 + x] = 0xff1c22eb;
+      if (r < 9) raw[y * 128 + x] = 0xfffafafa; // enclosed light patch
+    }
+  return C.fromPixels(128, 128, raw);
+}
+const wall = { ...C.cityRig, pixels: [288, 180, 162] };
+
+test("opaque studio shot keeps a white highlight inside a red silhouette", () => {
+  const a = C.analyse(medallion());
+  assert.ok(a.good && a.stable && !a.hasAlpha);
+  assert.equal(a.alpha[0], 0);
+  assert.equal(a.alpha[64 * 128 + 64], 1);
+  const sc = C.studio(wall, medallion(), 508);
+  assert.equal(sc.mode, "pop");
+  const out = sc.draw(0.2);
+  let over = 0,
+    shadow = 0;
+  for (let i = 0; i < out.data.length; i++) {
+    if (!sc.bg.edge[i]) continue;
+    const c = out.data[i],
+      old = sc.bg.o.data[i];
+    if ((c & 255) > 110 && (c & 255) > 2 * ((c >> 16) & 255)) over++;
+    if (((old >> 16) & 255) - ((c >> 16) & 255) > 10) shadow++;
+  }
+  assert.ok(over > 190 && shadow > 50, [over, shadow].join(","));
+  const p = C.renderStrip(sc, 0.2),
+    q = C.renderStrip(sc, 0.2, wall.pixels, 0.64);
+  assert.deepEqual([p.w, p.h], [468, 162]);
+  assert.ok(p.data.some((v, i) => v !== q.data[i]));
+});
+
+test("alpha survives PNG roundtrip and hidden RGB cannot leave a fringe", () => {
+  const a = medallion(true, 0x00ff0000),
+    b = medallion(true, 0x0000ff00);
+  const round = decodePNG(encodePNG(a, true));
+  assert.deepEqual(round.rgba, a.rgba);
+  assert.deepEqual(round.data, a.data);
+  const p = C.studio(wall, round, 364),
+    q = C.studio(wall, b, 364);
+  assert.ok(p.matte.hasAlpha && p.mode === "pop");
+  const frame = p.draw(0.5),
+    out = q.draw(0.5).data;
+  assert.ok(!frame.data.some((v, i) => v !== out[i]));
+});
+
+test("a marked keep and remove seed on the same shot stay on the right sides of the cut", () => {
+  const a = medallion();
+  const marks = [
+    [1, 0.51, 0.31, 0.021],
+    [-1, 0.05, 0.81, 0.021],
+  ];
+  const sc = C.studio(wall, a, 408, { mode: "pop", guides: { strokes: [marks] } });
+  assert.equal(sc.matte.guided, true);
+  const pick = ([, x, y]) => sc.matte.alpha[Math.floor(y * 128) * 128 + Math.floor(x * 128)];
+  assert.ok(pick(marks[0]) > 0.9 && pick(marks[1]) < 0.1);
+  assert.throws(() => C.settings({ guides: { strokes: [[[1, 2, 3, 0.02]]] } }));
+});
+
+test("panorama spans both panels, covers at least 75% and contains no unpainted holes", () => {
+  const pic = C.image(378, 79);
+  for (let y = 0, p = 0; y < pic.h; y++)
+    for (let x = 0; x < pic.w; x++, p++)
+      pic.data[p] = 0xff000000 | ((228 - ((x + y) % 32)) << 16) | ((108 + y) << 8) | (110 + (x % 98));
+  for (const input of [
+    wall,
+    { ...C.facade, pixels: wall.pixels },
+    { ...C.card, pixels: wall.pixels },
+  ]) {
+    const sc = C.studio(input, pic, 624);
+    assert.equal(sc.mode, "portal");
+    const { edge } = sc.bg,
+      open = edge.reduce((sum, k) => sum + (k ? 0 : 1), 0);
+    const win = C.warp(
+      { w: sc.bg.w, h: sc.bg.h, data: Uint32Array.from(edge, (k) => (k ? 0xff000000 : 0xffffffff)) },
+      sc.g,
+    );
+    const cover = win.data.reduce((sum, c) => sum + ((c & 255) > 127 ? 1 : 0), 0) / win.data.length;
+    assert.ok(cover >= 0.75 && cover <= 0.9, String(cover));
+    for (const dir of [-1, 0, 1]) {
+      const frame = sc.draw(0.24, dir);
+      let ink = 0;
+      for (let i = 0; i < frame.data.length; i++)
+        if (!edge[i] && frame.data[i] !== sc.bg.o.data[i]) ink++;
+      assert.equal(ink, open);
+    }
+    const still = C.studio(input, pic, 480, { depth: 0, mode: "portal" });
+    const ref = still.draw(0.02, 1);
+    assert.deepEqual(still.draw(0.58, -1), ref);
+  }
+});
+
+test("the six-second scene loops, without modifying its original photo", () => {
+  for (const a of [null, medallion(), poster()]) {
+    const b = a?.data.slice();
+    const sc = C.studio(wall, a, 384);
+    const p = sc.draw(0),
+      q = sc.draw(0.5),
+      loop = sc.draw(1).data;
+    assert.ok(p.data.some((v, i) => v !== q.data[i]));
+    assert.ok(!p.data.some((v, i) => v !== loop[i]));
+    assert.deepEqual(a?.data, b);
+  }
+});
+
+test("the thin axis turns a horizontal wavefront sheet toward the viewer", () => {
+  const obj = C.parseOBJ("v -1 0 -1\nv -1 0 1\nv 1 0 1\nv 1 0 -1\nf 1 2 3 4\n");
+  assert.equal(C.meshCamera(obj).front, "y");
+  const a = C.studio(wall, obj, 378);
+  assert.equal(a.mode, "mesh");
+  const shot = a.draw(0.2);
+  const b = C.studio(wall, obj, 378, { metal: "jade" }).draw(0.2);
+  assert.ok(shot.data.filter((c, i) => c !== b.data[i]).length > shot.data.length * 0.08);
+});
+
+test("authoring choices cannot move a measured window or mutate an existing file", (t) => {
+  const img = medallion(),
+    rig = { ...wall, window: [980, 980] };
+  const fixed = bundle(rig, img),
+    fitted = bundle(rig, img, 0.2, "a4", { mode: "fit" });
+  assert.equal(fixed.mode, "fit");
+  assert.deepEqual(fixed.files.get("strip.png"), fitted.files.get("strip.png"));
+  assert.throws(() => bundle(rig, img, 0.2, "a4", { mode: "pop" }));
+  const dir = temp(t);
+  for (const arg of [
+    ["--key", "1.5"],
+    ["--depth", "-1"],
+    ["--metal", "glass"],
+    ["--mode", "unknown"],
+    ["--strength", "nan"],
+    ["--mcp", "--rig", "file", "--wall"],
+  ])
+    run(dir, arg, false);
+  assert.deepEqual(readdirSync(dir), []);
+});
+
+test("host chooses a photo batch, tool selects the file, every frame shares the rig", (t) => {
+  const dir = temp(t);
+  writeFileSync(join(dir, "token.png"), encodePNG(medallion()));
+  writeFileSync(join(dir, "venue"), JSON.stringify(wall));
+  const runTool = (cmd) => {
+    const invocations = [{ asset: "token.png", mode: "fit" }, { asset: "token.png" }];
+    const input =
+      invocations
+        .map((args, id) =>
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id,
+            method: "tools/call",
+            params: { name: "creaseray_render", arguments: args },
+          }),
+        )
+        .join("\n") + "\n";
+    const results = run(dir, cmd, true, input)
+      .stdout.trim()
+      .split("\n")
+      .map((x) => JSON.parse(x).result);
+    assert.ok(results[0].isError);
+    assert.ok(!results[1].isError);
+    return results[1].structuredContent;
+  };
+  const record = runTool([
+    "--mcp",
+    "--assets",
+    ".",
+    "--rig",
+    "venue",
+    "--mode",
+    "auto",
+    "--frames",
+    "3",
+  ]);
+  assert.equal(record.frames, 3);
+  assert.equal(record.splitAfter, 288);
+  assert.deepEqual(record.stripSize, [468, 162]);
+  const get = (f) => readFileSync(join(record.folder, f));
+  assert.deepEqual(get("strip.png"), get("frames/0000.png"));
+  assert.notDeepEqual(get("strip.png"), get("frames/0001.png"));
+  assert.deepEqual(JSON.parse(get("rig.json")), wall);
+  const html = get("preview.html").toString();
+  assert.ok(html.includes("connect-src 'none'") && html.includes("6 秒三镜短片"));
+  assert.ok(!html.includes("token.png") && !html.includes(dir));
+  const venue = runTool(["--mcp", "--wall", "--assets", "."]);
+  assert.deepEqual(venue.eyeMm, C.cityRig.eye);
+  assert.deepEqual(venue.stripSize, [2496, 864]);
+  run(dir, ["--art", "token.png", "--wall", "--out", "outside"]);
+  assert.deepEqual(
+    readFileSync(join(venue.folder, "strip.png")),
+    readFileSync(join(dir, "outside", "strip.png")),
+  );
+});
+test("a vertical subject survives a graded sky and stops at the ledge", () => {
+  const w = 157,
+    h = 288;
+  const raw = new Uint32Array(w * h);
+  for (let i = 0; i < h; i++)
+    for (let j = 0; j < w; j++) {
+      const v = Math.floor(35 + i * 0.68);
+      const sky = 0xff000000 | ((v + 61) << 16) | ((v + 33) << 8) | v;
+      const span = (i / h) ** 2 * w * 0.4 + 2;
+      raw[i * w + j] =
+        i > h * 0.76
+          ? (j * 7) % 67 < 31
+            ? 0xff00c53a
+            : 0xff137320
+          : i >= h * 0.1 && Math.abs(j - w / 2) < span
+            ? 0xff104abc
+            : sky;
+    }
+  const img = C.fromPixels(w, h, raw),
+    scene = C.studio(wall, img, 481);
+  assert.ok(scene.matte.skyline && scene.matte.anchored);
+  assert.equal(scene.mode, "pop");
+  assert.ok(scene.matte.bounds[1] < 0.12);
+  // The upper end interrupts the frame, and the lower end terminates behind it.
+  const shot = scene.draw(0.2);
+  let top = 0,
+    bottom = 0;
+  for (let i = 0; i < shot.data.length; i++) {
+    if (!scene.bg.edge[i] || shot.data[i] === scene.bg.o.data[i]) continue;
+    if (i < shot.data.length / 2) top++;
+    else bottom++;
+  }
+  assert.ok(top > 4);
+  assert.equal(bottom, 0);
+});
+test("a cropped bust can emerge over the upper rim while a wide landscape keeps its horizon", () => {
+  const w = 243,
+    h = 221;
+  const raw = new Uint32Array(w * h);
+  for (let i = 0; i < h; i++)
+    for (let j = 0; j < w; j++) {
+      const v = 26 + Math.floor((100 * j) / w);
+      const background = 0xff000000 | ((v + 87) << 16) | ((v + 20) << 8) | v;
+      const head = (j / w - 0.5) ** 2 / 0.069 + (i / h - 0.385) ** 2 / 0.104 < 1;
+      const neck = i / h > 0.5 && Math.abs(j / w - 0.5) < 0.14 + (i / h - 0.5) * 0.25;
+      raw[i * w + j] = head || neck ? 0xff358ce5 : background;
+    }
+  const im = C.fromPixels(w, h, raw),
+    auto = C.studio(wall, im, 474);
+  assert.equal(auto.mode, "pop");
+  assert.equal(auto.matte.anchored, true);
+  const thing = C.studio(wall, im, 474, { mode: "portal" });
+  assert.equal(thing.mode, "portal");
+  assert.notDeepEqual(thing.draw(0.2).data, thing.draw(0.65).data);
+  assert.equal(C.studio(wall, im, 474, { mode: "fit" }).draw(0.18), im);
+});
+
+test("a few translucent specks do not make an opaque silhouette a ready-made cutout", () => {
+  const n = 220,
+    src = new Uint32Array(n * n).fill(0xfff8fafb);
+  for (let y = 30; y < 190; y++)
+    for (let x = 32; x < 188; x++) if (x < 84 || x > 128 || y < 113) src[y * n + x] = 0xff11100b;
+  for (let x = 0; x < 8; x++) src[9 * n + 5 + 4 * x] = 0xcceceff4;
+  src[85 * n + 49] = 0x80000000;
+  const art = C.fromPixels(n, n, src);
+  const sc = C.studio(C.cityRig, art, 428);
+  assert.equal(sc.mode, "pop");
+  assert.equal(sc.matte.hasAlpha, false);
+  assert.ok(sc.matte.backlight > 0.8);
+  assert.ok(sc.matte.alpha[5] < 0.01 && sc.matte.alpha[90 * n + 135] > 0.98);
+  assert.ok(sc.matte.alpha[154 * n + 107] < 0.01);
+  // Even a small number of partially clear pixels inside the subject
+  // still changes the rendered picture, independent of the edge model.
+  src[85 * n + 49] = 0xff000000;
+  const flat = C.studio(C.cityRig, C.fromPixels(n, n, src), 428).draw(0.2);
+  const sample = sc.draw(0.2);
+  assert.ok(sample.data.some((v, i) => v !== flat.data[i]));
+});
+
+test("a closed outline carries a shaded foreground across a two-tone sweep", () => {
+  const n = 288,
+    src = new Uint32Array(n * n);
+  for (let y = 0, i = 0; y < n; y++)
+    for (let x = 0; x < n; x++, i++) {
+      const a = x / n - 0.5,
+        b = y / n - 0.5,
+        v = y / n;
+      const r = Math.hypot(a / 0.414, b / 0.398);
+      // The above and below sweeps are different hues. The left side
+      // of the object is much darker than the sunlit right side.
+      const paint =
+        r < 1
+          ? [75 + 177 * (a + 0.5), 39 + 87 * (a + 0.5), 6]
+          : [18 + 81 * v, 103 + 97 * v, 51 + 72 * v];
+      src[i] = (0xff000000 | paint[0] | (paint[1] << 8) | (paint[2] << 16)) >>> 0;
+    }
+  const pic = C.fromPixels(n, n, src),
+    sc = C.studio(C.cityRig, pic, 460);
+  assert.equal(sc.mode, "pop");
+  assert.equal(sc.matte.closed, true);
+  // Against the nominal ellipse, allow a small antialiasing band.
+  let symmetricDiff = 0,
+    area = 0;
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++) {
+      const solid = Math.hypot((x / n - 0.5) / 0.414, (y / n - 0.5) / 0.398) < 1;
+      area += solid;
+      symmetricDiff += solid !== sc.matte.alpha[y * n + x] > 0.5;
+    }
+  assert.ok(symmetricDiff / area < 0.045);
+  const mark = [-1, 0.57, 0.49, 0.039];
+  const corrected = C.studio(C.cityRig, pic, 460, {
+    mode: "pop",
+    guides: { prior: "outline", strokes: [[mark]] },
+  });
+  const hit = (x, y) => corrected.matte.alpha[Math.floor(y * n) * n + Math.floor(x * n)];
+  assert.ok(hit(0.57, 0.49) < 0.05);
+  assert.ok(hit(0.19, 0.6) > 0.9 && hit(0.06, 0.95) < 0.1);
+});
+
+test("a cluttered foreground with no distinct closed boundary stays in the portal", () => {
+  const w = 264,
+    h = 194,
+    src = new Uint32Array(w * h);
+  for (let y = 0, k = 0; y < h; y++)
+    for (let x = 0; x < w; x++, k++) {
+      const t = ((x >> 4) * 3 + (y >> 4) * 7) % 5,
+        v = (x * 37 + y * 53) % 64;
+      src[k] = (0xff000000 | (v + 47 * t) | ((251 - v - 19 * t) << 8) | ((y + 11 * t) << 16)) >>> 0;
+    }
+  const sc = C.studio(C.cityRig, C.fromPixels(w, h, src), 425);
+  assert.equal(sc.mode, "portal");
+  assert.notEqual(sc.matte.closed, true);
+});
