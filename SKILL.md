@@ -1,0 +1,38 @@
+---
+name: creaseray
+description: Project a picture, untextured OBJ or PNG sequence onto two flat panels. Use for a folded A4 or Letter illusion, an anamorphic corner display, or replacing a graphic on a measured screen. Produces a flat strip, interactive preview and print proof locally.
+---
+
+# CreaseRay
+
+Use Node 22+ and the `creaseray.mjs` beside this file. Set `ENGINE` to its absolute path and run from the intended output directory.
+
+- **Try the paper ray** with `node "$ENGINE" --try`. For US Letter add `--letter`. Show the interactive `preview.html` and point out the scale bar on `fold.pdf`.
+- **Reuse a site** with `node "$ENGINE" --rig rig.json --art poster.png`. For a mesh use a triangulated OBJ, optionally with `--frames 72`. For footage supply a directory of same-size PNGs numbered with leading zeroes. Its first frame supplies the print proof.
+- **Use MCP** through `creaseray_render`. When `tools/list` exposes only `asset`, the venue is already measured. Pass a basename such as `{"asset":"poster.png"}` in the configured folder. When the tool also accepts `rig`, use the named fields below. `{}` requests the built-in paper demo.
+- **Preview an unknown venue** with `--wall` and label it as a simulation. For actual playback, obtain the measured rig or the missing dimensions and pixel map. Keep the output local until the user requests delivery.
+
+## Copy the measurements
+
+Example arguments for a free-standing MCP call on an outside corner:
+
+```json
+{
+  "asset": "poster.png",
+  "rig": {
+    "left": 2500, "right": 4500, "height": 3000, "bend": -90,
+    "eye": {"right_mm": -1520, "up_mm": -2090, "forward_mm": 11600},
+    "gap": {"left_mm": 0, "right_mm": 0},
+    "pixels": {"left_width": 1280, "right_width": 2304, "height": 1536},
+    "window": null
+  }
+}
+```
+
+Use active sizes in mm, excluding any dark hinge edges. Keep them even if the output is downsampled. Measure the eye from the crease midpoint. Positive bend brings both edges toward the viewer. Use the total turn.
+
+For a PNG, copy the exact requested artwork plane into `window` as `{"width_mm":900,"height_mm":600}` **only when the user specifies it**. Leave it null for auto-fit. Neither the wall dimensions nor the PNG dimensions determine this value. Omit it for meshes.
+
+## Hand back the proof
+
+Check the saved `rig.json` against the brief. Its compact arrays keep the original file order. For left L × H and right R × H, the file stores `[L,R,H]`. Verify `strip.png` is (L+R) × H and report the split after L columns. Check the eye view and the flat strip. Return local paths and one viewing position. The HTML contains the artwork and geometry.
