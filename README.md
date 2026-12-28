@@ -1,5 +1,7 @@
 # CreaseRay
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-roamloop-creaseray-eaae558c/badge.svg)](https://www.tensorblock.co/mcp/servers/github-roamloop-creaseray-eaae558c)
+
 [Fold an ocean in your browser](https://roamloop.github.io/creaseray/#en) · [中文](README.zh-CN.md)
 
 Print one sheet. Bend the two halves toward you. From the right spot, the tank straightens out and a ray swims past the glass.

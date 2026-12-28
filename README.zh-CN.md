@@ -1,5 +1,7 @@
 # CreaseRay
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-roamloop-creaseray-eaae558c/badge.svg)](https://www.tensorblock.co/mcp/servers/github-roamloop-creaseray-eaae558c)
+
 [打开工作台，折出一片海](https://roamloop.github.io/creaseray/#zh) · [English](README.md)
 
 打印一张纸，沿中线折起。把一只眼睛移到标记的位置，缸沿就接成了一条直线，蝠鲼的翅膀伸出了玻璃。
