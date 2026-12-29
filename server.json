@@ -2,18 +2,18 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.roamloop/creaseray",
   "title": "CreaseRay",
-  "description": "Render a pop-out photo, panorama or mesh for two angled displays or a folded print.",
+  "description": "Render anamorphic pop-out corner LED visuals, folded desk prints, and interactive HTML loops locally.",
   "repository": {
     "url": "https://github.com/roamloop/creaseray",
     "source": "github"
   },
   "websiteUrl": "https://roamloop.github.io/creaseray/",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/roamloop/creaseray/releases/download/v0.2.0/creaseray-0.2.0.mcpb",
-      "fileSha256": "86f0d93c6db2850ffd8f79a61fdbc3f5461c6b503725048dcc23bf1ebef722cc",
+      "identifier": "https://github.com/roamloop/creaseray/releases/download/v0.3.0/creaseray-0.3.0.mcpb",
+      "fileSha256": "545cf2cbfcede7a086452b9b862a757109dd4f4e1e9a0700ed6eaba22cd4bc86",
       "transport": {
         "type": "stdio"
       }

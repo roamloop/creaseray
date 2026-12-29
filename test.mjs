@@ -18,7 +18,7 @@ import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { C, bundle, encodePNG, decodePNG, dispatch, strictRig } from "./creaseray.mjs";
+import { C, documentHTML, bundle, encodePNG, decodePNG, dispatch, strictRig } from "./creaseray.mjs";
 const script = fileURLToPath(new URL("./creaseray.mjs", import.meta.url));
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b}`);
 function temp(t) {
@@ -718,4 +718,193 @@ test("a cluttered foreground with no distinct closed boundary stays in the porta
   const sc = C.studio(C.cityRig, C.fromPixels(w, h, src), 425);
   assert.equal(sc.mode, "portal");
   assert.notEqual(sc.matte.closed, true);
+});
+
+test("cleanNeuralMask drops floating specks and supports smooth foreground depth slicing", () => {
+  const w = 120,
+    h = 120,
+    alpha = new Uint8Array(w * h),
+    depth = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      // Main foreground hero on the right half (depth 230)
+      if (x >= 55 && x <= 100 && y >= 20 && y <= 100) {
+        alpha[i] = 255;
+        depth[i] = 230;
+      }
+      // Secondary deeper object attached on the left (depth 110)
+      else if (x >= 25 && x < 55 && y >= 40 && y <= 95) {
+        alpha[i] = 255;
+        depth[i] = 110;
+      }
+      // Stray 4x4 floating speck near corner
+      else if (x >= 2 && x <= 5 && y >= 2 && y <= 5) {
+        alpha[i] = 255;
+        depth[i] = 200;
+      }
+    }
+  const clean = C.cleanNeuralMask(alpha, w, h, depth, 0);
+  assert.equal(clean[3 * w + 3], 0, "stray corner speck removed");
+  assert.equal(clean[60 * w + 80], 255, "main foreground hero preserved");
+  assert.equal(clean[60 * w + 35], 255, "secondary region preserved when depthCut=0");
+
+  const sliced = C.cleanNeuralMask(alpha, w, h, depth, 0.5);
+  assert.equal(sliced[60 * w + 80], 255, "closer foreground hero stays opaque");
+  assert.equal(sliced[60 * w + 35], 0, "deeper secondary background peeled away");
+});
+
+test("two-layer pop-out backdrop and neural depthMap drive subject and portal relief", () => {
+  const w = 96,
+    h = 96,
+    fgRaw = new Uint32Array(w * h),
+    bgRaw = new Uint32Array(w * h),
+    depthMap = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      bgRaw[i] = (0xff000000 | 30 | (180 << 8) | (90 << 16)) >>> 0;
+      const inHero = Math.hypot(x - 48, y - 48) < 26;
+      fgRaw[i] = inHero ? ((0xff000000 | 220 | (60 << 8) | (40 << 16)) >>> 0) : 0;
+      depthMap[i] = inHero ? 235 : 40;
+    }
+  const asset = C.fromPixels(w, h, fgRaw);
+  asset.backdrop = C.fromPixels(w, h, bgRaw);
+  asset.depthMap = depthMap;
+  asset.depthW = w;
+  asset.depthH = h;
+
+  const popWithBg = C.studio(C.cityRig, asset, 320, { mode: "pop", backdrop: true });
+  const popNoBg = C.studio(C.cityRig, asset, 320, { mode: "pop", backdrop: false });
+  const a = popWithBg.draw(0.2, 0).data;
+  const b = popNoBg.draw(0.2, 0).data;
+  let diffs = 0;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) diffs++;
+  assert.ok(diffs > 500, "recessed photo backdrop visibly illuminates interior alcove");
+
+  const portal = C.studio(C.cityRig, asset, 320, { mode: "portal" });
+  assert.equal(portal.mode, "portal");
+  // When asset.data holds full-colour background and asset.rgba holds a cutout, Portal must render asset.data (not black cutout voids)
+  asset.data = bgRaw.slice();
+  const portalFull = C.studio(C.cityRig, asset, 320, { mode: "portal" }).draw(0.2, 0).data;
+  let greenPx = 0;
+  for (let i = 0; i < portalFull.length; i++) {
+    const g = (portalFull[i] >> 8) & 255;
+    const r = portalFull[i] & 255;
+    if (g > r + 40) greenPx++;
+  }
+  assert.ok(greenPx > 5000, "portal mode uses full-colour asset.data even when neural cutout asset.rgba is attached");
+});
+
+test("onlineAI CSP is strictly opt-in and exported offline HTML stays connect-src none", () => {
+  const offline = documentHTML(C.cityRig, null, 0.2, "a4");
+  const online = documentHTML(C.cityRig, null, 0.2, "a4", {}, { onlineAI: true });
+  const csp = (doc) => doc.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)">/)?.[1] || "";
+  assert.ok(csp(offline).includes("connect-src 'none'"));
+  assert.ok(!csp(offline).includes("https://huggingface.co"));
+  assert.ok(csp(online).includes("https://huggingface.co"));
+  assert.ok(online.includes("connect-src 'none'"), "embedded repack offline layout stays air-gapped");
+});
+
+test("cleanNeuralMask runs fast on 512px mask and applies manual Refine keep/remove strokes", () => {
+  const w = 512,
+    h = 384,
+    alpha = new Uint8Array(w * h),
+    depth = new Uint8Array(w * h);
+  for (let y = 60; y < 320; y++) {
+    for (let x = 140; x < 380; x++) {
+      alpha[y * w + x] = 255;
+      depth[y * w + x] = x > 240 ? 220 : 120;
+    }
+  }
+  const t0 = performance.now();
+  const strokes = [
+    [[-1, 0.35, 0.5, 0.04]], // remove left attachment
+    [[1, 0.1, 0.5, 0.04]], // keep missed detail on far left
+  ];
+  const out = C.cleanNeuralMask(alpha, w, h, depth, 0.25, strokes, w, h);
+  const dt = performance.now() - t0;
+  assert.ok(dt < 60, `cleanNeuralMask took ${dt.toFixed(1)}ms (expected fast O(N))`);
+  assert.equal(out[192 * w + Math.round(0.35 * w)], 0, "remove stroke erased target pixel");
+  assert.ok(out[192 * w + Math.round(0.1 * w)] > 200, "keep stroke restored detail pixel");
+});
+
+test("neuralAlpha preserves unpremultiplied edge colour without halo and keeps Fit/Portal full colour", () => {
+  const w = 128,
+    h = 128,
+    raw = new Uint32Array(w * h),
+    mask = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      raw[i] = (0xff000000 | 140 | (95 << 8) | (55 << 16)) >>> 0; // warm fur brown
+      const d = Math.hypot(x - 64, y - 64);
+      mask[i] = d < 32 ? 255 : d < 42 ? Math.round(((42 - d) / 10) * 255) : 0;
+    }
+  const asset = C.fromPixels(w, h, raw);
+  asset.neuralAlpha = { w, h, data: mask };
+  const pop = C.studio(C.cityRig, asset, 320, { mode: "pop" });
+  assert.equal(pop.matte.neural, true);
+  const frame = pop.draw(0.2, 0).data;
+  // Ensure no semi-transparent fur edge pixel was blown out to pure white (255,255,255)
+  let blownWhite = 0;
+  for (let i = 0; i < frame.length; i++) {
+    const r = frame[i] & 255,
+      g = (frame[i] >> 8) & 255,
+      b = (frame[i] >> 16) & 255;
+    if (r > 245 && g > 245 && b > 245) blownWhite++;
+  }
+  assert.ok(blownWhite < 200, `too many blown-out white edge pixels: ${blownWhite}`);
+  const fit = C.studio(C.cityRig, asset, 320, { mode: "fit" }).draw(0.2, 0);
+  assert.equal(fit.data[0], raw[0], "Fit mode preserves unmodified original pixel");
+});
+
+test("evalNeuralHero approves compact solid subjects, rejects fragmented lattices & corner slabs, and Auto respects it", () => {
+  const w = 160,
+    h = 160;
+  const solid = new Uint8Array(w * h);
+  for (let y = 30; y < 130; y++)
+    for (let x = 50; x < 110; x++) solid[y * w + x] = 255;
+  const sRes = C.evalNeuralHero(solid, w, h);
+  assert.equal(sRes.heroReady, true, "compact hero passes quality gate");
+
+  // Single-bottom-edge cropped portrait still passes Auto Pop-out
+  const portrait = new Uint8Array(w * h);
+  for (let y = 40; y < h; y++)
+    for (let x = 55; x < 105; x++) portrait[y * w + x] = 255;
+  const pRes = C.evalNeuralHero(portrait, w, h);
+  assert.equal(pRes.heroReady, true, "cropped single-bottom-edge portrait passes");
+
+  // Giant corner-anchored café table slab touching bottom + right edges fails Pop-out gate
+  const slab = new Uint8Array(w * h);
+  for (let y = 60; y < h; y++)
+    for (let x = 60; x < w; x++) slab[y * w + x] = 255;
+  const slabRes = C.evalNeuralHero(slab, w, h);
+  assert.equal(slabRes.heroReady, false, "large corner-anchored slab routes to Portal");
+
+  // Fragmented spoked lattice / sprawling foliage with high perimeter & holes
+  const lattice = new Uint8Array(w * h);
+  for (let y = 4; y < 156; y++)
+    for (let x = 4; x < 156; x++)
+      if ((x % 8 < 2) || (y % 8 < 2)) lattice[y * w + x] = 255;
+  const lRes = C.evalNeuralHero(lattice, w, h);
+  assert.equal(lRes.heroReady, false, "fragmented lattice auto-routes to full-scene Portal");
+
+  // Verify C.studio(..., { mode: "auto" }) routes non-hero neural masks to Portal (even when clicked after Fit!)
+  const raw = new Uint32Array(w * h).fill(0xff445566);
+  const assetLattice = C.fromPixels(w, h, raw);
+  assetLattice.neuralAlpha = { w, h, data: lattice };
+  assert.equal(C.studio(C.cityRig, assetLattice, 320, { mode: "auto" }).mode, "portal", "Auto keeps lattice in Portal");
+
+  const assetSlab = C.fromPixels(w, h, raw);
+  assetSlab.neuralAlpha = { w, h, data: slab };
+  assert.equal(C.studio(C.cityRig, assetSlab, 320, { mode: "auto" }).mode, "portal", "Auto keeps corner slab in Portal");
+
+  const assetHero = C.fromPixels(w, h, raw);
+  assetHero.neuralAlpha = { w, h, data: solid };
+  assert.equal(C.studio(C.cityRig, assetHero, 320, { mode: "auto" }).mode, "pop", "Auto routes clean hero to Pop-out");
+
+  // Ensure no stale version string remains in built HTML
+  const html = documentHTML(C.cityRig, null, 0.2, "a4", {}, { onlineAI: true });
+  assert.ok(!html.includes("CreaseRay 0.2"), "no stale CreaseRay 0.2 string in help dialog");
 });

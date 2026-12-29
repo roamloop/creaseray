@@ -22,7 +22,7 @@ import { spawn } from "node:child_process";
 import { networkInterfaces } from "node:os";
 import { createInterface } from "node:readline";
 
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 
 // Coordinates: the hinge is vertical at the origin, +x right, +y up, +z toward the viewer.
 // "bend" is the signed turn from flat. Positive brings both outer edges toward you.
@@ -920,6 +920,7 @@ function opticalBench() {
     }
     return out;
   }
+
   function tour(s, f) {
     const camera = s.eye;
     const t = smooth(0.09, 0.39, f) * (1 - smooth(0.74, 0.97, f)),
@@ -1018,14 +1019,17 @@ function opticalBench() {
       axis: "auto",
       metal: "gold",
       tone: "warm",
+      backdrop: true,
+      depthCut: 0,
       ...o,
     };
     check(["auto", "fit", "pop", "portal"].includes(z.mode), "Unknown composition");
-    for (let k of ["strength", "key", "depth", "pan", "tilt", "zoom"])
+    for (let k of ["strength", "key", "depth", "pan", "tilt", "zoom", "depthCut"])
       check(
         Number.isFinite(z[k]) && z[k] >= (k === "zoom" ? 0.55 : 0) && z[k] <= (k === "zoom" ? 2.4 : 1),
         "Invalid " + k,
       );
+    z.backdrop = z.backdrop !== false;
     for (const angle of [z.turn, z.roll])
       check(Number.isFinite(angle) && abs(angle) <= 180, "Angles are in degrees from -180 to 180");
     check(
@@ -1946,7 +1950,7 @@ function opticalBench() {
   // work space. A connected flood cannot erase enclosed highlights. The
   // distance transform later bends the surface and supplies a rim light.
   function analyse(asset, key = 0.36, guides = null) {
-    const { w: W, h: H, rgba, data } = asset;
+    const { w: W, h: H, rgba, data, neuralAlpha } = asset;
     const size = min(1, 608 / max(W, H));
     const w = max(1, round(W * size)),
       h = max(1, round(H * size)),
@@ -1957,10 +1961,19 @@ function opticalBench() {
     const ring = [];
     let transparent = 0;
     const source = rgba || data;
+    const nData = neuralAlpha?.data,
+      nW = neuralAlpha?.w || 0,
+      nH = neuralAlpha?.h || 0;
     for (let j = 0, i = 0; j < h; j++) {
       const a = floor(((j + 0.5) * H) / h) * W;
+      const ny = nData ? min(nH - 1, floor(((j + 0.5) * nH) / h)) * nW : 0;
       for (let k = 0; k < w; k++, i++) {
-        const c = (field[i] = source[a + floor(((k + 0.5) * W) / w)]);
+        let c = source[a + floor(((k + 0.5) * W) / w)];
+        if (nData) {
+          const na = nData[ny + min(nW - 1, floor(((k + 0.5) * nW) / w))];
+          c = (c & 0x00ffffff) | (na << 24);
+        }
+        field[i] = c;
         if (c >>> 24 < 249) transparent++;
         if (!(c >>> 24)) field[i] = 0;
         if (j === 0 || j === h - 1 || k === 0 || k === w - 1) ring.push(i);
@@ -2172,18 +2185,23 @@ function opticalBench() {
     const shape = area / max(1, (x1 + 1 - x0) * (y1 + 1 - y0));
     const skew = hypot(xc / max(1, area) / w - 0.5, yc / max(1, area) / h - 0.5);
     const aspect = (bounds[2] * W) / (bounds[3] * H);
+    const neuralHero = nData ? evalNeuralHero(nData, nW, nH) : null;
     const good =
       stable &&
-      (skyline ||
-        hasAlpha ||
-        (consistency > 0.59 &&
-          shape > 0.235 &&
-          (consistency > 0.93 ||
-            (bounds[2] < 0.97 && bounds[3] < 0.97) ||
-            (shape > 0.54 && fill > 0.25 && consistency > 0.78)) &&
-          border / ring.length < 0.23 &&
-          skew < 0.36 &&
-          fill < 0.875));
+      (nData
+        ? asset.aiHeroReady === false
+          ? false
+          : neuralHero.heroReady
+        : skyline ||
+          hasAlpha ||
+          (consistency > 0.59 &&
+            shape > 0.235 &&
+            (consistency > 0.93 ||
+              (bounds[2] < 0.97 && bounds[3] < 0.97) ||
+              (shape > 0.54 && fill > 0.25 && consistency > 0.78)) &&
+            border / ring.length < 0.23 &&
+            skew < 0.36 &&
+            fill < 0.875));
     // Two chamfer sweeps. Normalised inscribed radius gives a bounded height field.
     let radius = 0;
     for (let dir of [1, -1]) {
@@ -2229,6 +2247,7 @@ function opticalBench() {
       backlight: smooth(0.29, 0.046, light / max(1, solid)),
       skyline,
       hasAlpha,
+      neural: !!nData,
       guided,
       anchored,
       w,
@@ -2294,8 +2313,10 @@ function opticalBench() {
     const opacity = portal ? null : (m.coverage ??= new Uint8Array(w * h)).fill(0);
     const sw = asset.w,
       sh = asset.h,
-      source = asset.rgba || asset.data;
-    const hasAlpha = !portal && !!asset.rgba;
+      source = portal ? asset.data : asset.rgba || asset.data;
+    const nMask = !portal && asset.neuralAlpha?.data ? asset.neuralAlpha : null;
+    const hasAlpha = !portal && (!!nMask || !!asset.rgba);
+    const premulSource = !portal && !!asset.rgba && !nMask && !asset.aiAlpha;
     const mw = matte?.w || sw,
       mh = matte?.h || sh,
       alpha = matte?.alpha;
@@ -2352,7 +2373,22 @@ function opticalBench() {
           let a0 = 1,
             texAlpha = 1;
           if (!portal) {
-            if (hasAlpha) {
+            if (nMask) {
+              const nw = nMask.w,
+                nh = nMask.h,
+                nd = nMask.data;
+              const xx = clamp(u * nw - 0.5, 0, nw - 1),
+                yy = clamp(t * nh - 0.5, 0, nh - 1),
+                k = (yy | 0) * nw + (xx | 0);
+              const r = (xx | 0) + 1 < nw ? 1 : 0,
+                d = (yy | 0) + 1 < nh ? nw : 0;
+              texAlpha =
+                mix(
+                  mix(nd[k], nd[k + r], xx % 1),
+                  mix(nd[k + d], nd[k + d + r], xx % 1),
+                  yy % 1,
+                ) / 255;
+            } else if (hasAlpha) {
               const xx = clamp(sx, 0, sw - 1),
                 yy = clamp(sy, 0, sh - 1),
                 k = (yy | 0) * sw + (xx | 0);
@@ -2375,10 +2411,10 @@ function opticalBench() {
             }
             if (a0 < 0.02) continue;
           }
-          // Interpolate associated colours. A transparent texel's invisible
-          // RGB must never bleed into a neighbouring coloured edge.
+          // Interpolate associated colours. Only unpremultiply when asset.data
+          // was actually composited onto the dark backdrop by fromPixels().
           let col = bilinear(asset.data, sw, sh, sx, sy);
-          if (hasAlpha && texAlpha < 0.99998) {
+          if (premulSource && texAlpha < 0.99998) {
             col = pixel(
               8 + ((col & 255) - 8) / texAlpha,
               13 + (((col >> 8) & 255) - 13) / texAlpha,
@@ -2421,12 +2457,19 @@ function opticalBench() {
               (1 + 0.1 * z - (disc ? 0.89 : 0.44) * side * fx.scale - 0.11 * falloff * fx.scale) *
               (matte.anchored ? 1 - 0.54 * smooth(0.535, 0.805, j / h) : 1);
             const fringe =
-              a0 < 0.953 && !matte.hasAlpha && !matte.guided && !matte.skyline ? (1 - a0) * 0.73 : 0;
+              a0 < 0.953 && !matte.hasAlpha && !matte.neural && !matte.guided && !matte.skyline
+                ? (1 - a0) * 0.73
+                : 0;
             const inv = 1 / (1 - fringe);
+            const litPhoto = !!(asset.backdrop && matte.neural && !asset.aiOff);
+            const rimR = litPhoto ? 96 : 48,
+              rimG = litPhoto ? 102 : 124,
+              rimB = litPhoto ? 112 : 242;
+            const rimGain = litPhoto ? rim * 0.38 : rim;
             col = pixel(
-              (r - mr * fringe) * inv * k + rim * 48 + air * lit * 24,
-              (g - mg * fringe) * inv * k + rim * 124 + air * (18 + 65 * lit),
-              (bv - mb * fringe) * inv * k + rim * 242 + air * (50 + 87 * lit),
+              (r - mr * fringe) * inv * k + rimGain * rimR + air * lit * 24,
+              (g - mg * fringe) * inv * k + rimGain * rimG + air * (18 + 65 * lit),
+              (bv - mb * fringe) * inv * k + rimGain * rimB + air * (50 + 87 * lit),
             );
             opacity[id] = max(1, round(a0 * 255));
           }
@@ -2434,16 +2477,18 @@ function opticalBench() {
           pixels[id] = col;
         }
     }
-    if (!portal)
+    if (!portal) {
+      const litBackdrop = !!(asset.backdrop && matte.neural && !matte.anchored);
       cast(
         scene,
         im,
         zbuf,
-        castStrength,
-        disc ? 1.46 : matte.anchored ? 0.04 : 0.3,
+        litBackdrop ? castStrength * 0.18 : castStrength,
+        disc ? 1.46 : matte.anchored ? 0.04 : litBackdrop ? 0.04 : 0.3,
         opacity,
         matte.anchored,
       );
+    }
     return im;
   }
 
@@ -2482,6 +2527,279 @@ function opticalBench() {
     return clamp(scale, 0.45, 1);
   }
 
+  function cleanNeuralMask(alphaU8, w, h, depthU8 = null, depthCut = 0, strokes = null, depthW = w, depthH = h) {
+    const n = w * h;
+    const hasDepth = !!(depthU8 && depthU8.length >= depthW * depthH);
+    const sampleD = (x, y) => {
+      if (!hasDepth) return 255;
+      if (depthW === w && depthH === h) return depthU8[y * w + x];
+      const dx = min(depthW - 1, floor(((x + 0.5) * depthW) / w));
+      const dy = min(depthH - 1, floor(((y + 0.5) * depthH) / h));
+      return depthU8[dy * depthW + dx];
+    };
+    let cutoff = 0;
+    if (hasDepth && depthCut > 0.005) {
+      let lo = 255,
+        hi = 0;
+      const step = max(1, floor(max(w, h) / 160));
+      for (let y = 0; y < h; y += step) {
+        for (let x = 0; x < w; x += step) {
+          if (alphaU8[y * w + x] >= 120) {
+            const d = sampleD(x, y);
+            if (d < lo) lo = d;
+            if (d > hi) hi = d;
+          }
+        }
+      }
+      if (hi > lo + 12) cutoff = lo + (hi - lo) * clamp(depthCut) * 0.86;
+    }
+    // Work on a compact <= 256px grid for O(N) connected-component BFS + separable dilation (~1.5 ms)
+    const scaleDown = max(w, h) > 256 ? 256 / max(w, h) : 1;
+    const gw = max(1, round(w * scaleDown)),
+      gh = max(1, round(h * scaleDown)),
+      gn = gw * gh;
+    const bin = new Uint8Array(gn);
+    for (let gy = 0; gy < gh; gy++) {
+      const sy = min(h - 1, floor(((gy + 0.5) * h) / gh));
+      for (let gx = 0; gx < gw; gx++) {
+        const sx = min(w - 1, floor(((gx + 0.5) * w) / gw));
+        const a = alphaU8[sy * w + sx];
+        bin[gy * gw + gx] = a >= 96 && (!cutoff || sampleD(sx, sy) >= cutoff) ? 1 : 0;
+      }
+    }
+    const comp = new Int32Array(gn).fill(-1);
+    const sizes = [];
+    const q = new Int32Array(gn);
+    let cid = 0;
+    for (let i = 0; i < gn; i++) {
+      if (!bin[i] || comp[i] !== -1) continue;
+      let lo = 0,
+        hi = 0;
+      q[hi++] = i;
+      comp[i] = cid;
+      while (lo < hi) {
+        const p = q[lo++];
+        const x = p % gw,
+          y = (p / gw) | 0;
+        if (x > 0 && bin[p - 1] && comp[p - 1] === -1) {
+          comp[p - 1] = cid;
+          q[hi++] = p - 1;
+        }
+        if (x + 1 < gw && bin[p + 1] && comp[p + 1] === -1) {
+          comp[p + 1] = cid;
+          q[hi++] = p + 1;
+        }
+        if (y > 0 && bin[p - gw] && comp[p - gw] === -1) {
+          comp[p - gw] = cid;
+          q[hi++] = p - gw;
+        }
+        if (y + 1 < gh && bin[p + gw] && comp[p + gw] === -1) {
+          comp[p + gw] = cid;
+          q[hi++] = p + gw;
+        }
+      }
+      sizes.push(hi);
+      cid++;
+    }
+    let maxSize = 0;
+    for (let c = 0; c < cid; c++) if (sizes[c] > maxSize) maxSize = sizes[c];
+    const keep = new Uint8Array(cid);
+    for (let c = 0; c < cid; c++) if (sizes[c] >= maxSize * 0.08) keep[c] = 1;
+    // Separable O(N) dilation (horizontal then vertical)
+    const R = max(1, min(4, round(max(gw, gh) / 96)));
+    const hDil = new Uint8Array(gn);
+    for (let y = 0; y < gh; y++) {
+      let run = 0;
+      const row = y * gw;
+      for (let x = 0; x < gw; x++) {
+        const c = comp[row + x];
+        if (c >= 0 && keep[c]) run = R + 1;
+        if (run > 0) {
+          hDil[row + x] = 1;
+          run--;
+        }
+      }
+      run = 0;
+      for (let x = gw - 1; x >= 0; x--) {
+        const c = comp[row + x];
+        if (c >= 0 && keep[c]) run = R + 1;
+        if (run > 0) {
+          hDil[row + x] = 1;
+          run--;
+        }
+      }
+    }
+    const dil = new Uint8Array(gn);
+    for (let x = 0; x < gw; x++) {
+      let run = 0;
+      for (let y = 0; y < gh; y++) {
+        if (hDil[y * gw + x]) run = R + 1;
+        if (run > 0) {
+          dil[y * gw + x] = 1;
+          run--;
+        }
+      }
+      run = 0;
+      for (let y = gh - 1; y >= 0; y--) {
+        if (hDil[y * gw + x]) run = R + 1;
+        if (run > 0) {
+          dil[y * gw + x] = 1;
+          run--;
+        }
+      }
+    }
+    const out = new Uint8Array(n);
+    for (let y = 0; y < h; y++) {
+      const gy = min(gh - 1, floor(((y + 0.5) * gh) / h)) * gw;
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        const a = alphaU8[i];
+        if (a < 18) continue;
+        const gx = min(gw - 1, floor(((x + 0.5) * gw) / w));
+        if (!dil[gy + gx]) continue;
+        let fade = 1;
+        if (cutoff > 0) {
+          const d = sampleD(x, y);
+          if (d < cutoff + 10) fade = clamp((d - (cutoff - 6)) / 16);
+        }
+        out[i] = round(a * fade);
+      }
+    }
+    // Apply manual Refine brush strokes (side === 1 Keep, side === -1 Remove)
+    if (strokes && strokes.length) {
+      const flat = Array.isArray(strokes[0]?.[0]) ? strokes.flat() : strokes;
+      const baseDim = max(w, h);
+      for (let k = 0; k < flat.length; k++) {
+        const pt = flat[k];
+        if (!pt || pt.length < 4) continue;
+        const [side, u, v, rr] = pt;
+        const cx = u * w,
+          cy = v * h,
+          rad = max(3, rr * baseDim * 1.65);
+        const x0 = max(0, floor(cx - rad)),
+          x1 = min(w - 1, ceil(cx + rad));
+        const y0 = max(0, floor(cy - rad)),
+          y1 = min(h - 1, ceil(cy + rad));
+        for (let y = y0; y <= y1; y++) {
+          const dy = y - cy;
+          for (let x = x0; x <= x1; x++) {
+            const d = hypot(x - cx, dy) / rad;
+            if (d >= 1) continue;
+            const wgt = smooth(1, 0.35, d);
+            const idx = y * w + x;
+            out[idx] =
+              side === 1
+                ? max(out[idx], round(max(alphaU8[idx], 245) * wgt))
+                : round(out[idx] * (1 - wgt));
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  // Evaluate silhouette topology on a neural mask to decide whether Auto should
+  // pop the subject out of the frame or present the full scene in a real-depth Portal.
+  // Rejects fragmented lattices (bicycle spokes), sprawling foliage, scattered clutter,
+  // and giant border-hugging slabs (e.g. a café table spanning two edges of the frame).
+  function evalNeuralHero(alphaU8, w, h) {
+    const n = w * h;
+    const bin = new Uint8Array(n);
+    let fg = 0,
+      edge = 0,
+      topT = 0,
+      botT = 0,
+      leftT = 0,
+      rightT = 0,
+      x0 = w,
+      y0 = h,
+      x1 = -1,
+      y1 = -1;
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        if (alphaU8[row + x] >= 120) {
+          bin[row + x] = 1;
+          fg++;
+          if (x < x0) x0 = x;
+          if (x > x1) x1 = x;
+          if (y < y0) y0 = y;
+          if (y > y1) y1 = y;
+          if (y === 0) topT++;
+          if (y === h - 1) botT++;
+          if (x === 0) leftT++;
+          if (x === w - 1) rightT++;
+        }
+      }
+    }
+    const cov = fg / max(1, n);
+    if (cov < 0.07 || cov > 0.78 || x1 < x0 || y1 < y0)
+      return { heroReady: false, cov, solidity: 0, compactness: 99, holeRatio: 0, borderFrac: 1, heavySides: 4 };
+    for (let y = 1; y < h - 1; y++) {
+      const row = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        const i = row + x;
+        if (bin[i] && (!bin[i - 1] || !bin[i + 1] || !bin[i - w] || !bin[i + w])) edge++;
+      }
+    }
+    const bg = new Uint8Array(n);
+    const q = new Int32Array(n);
+    let lo = 0,
+      hi = 0;
+    const push = (idx) => {
+      if (!bin[idx] && !bg[idx]) {
+        bg[idx] = 1;
+        q[hi++] = idx;
+      }
+    };
+    for (let x = 0; x < w; x++) {
+      push(x);
+      push((h - 1) * w + x);
+    }
+    for (let y = 0; y < h; y++) {
+      push(y * w);
+      push(y * w + w - 1);
+    }
+    while (lo < hi) {
+      const p = q[lo++],
+        x = p % w,
+        y = (p / w) | 0;
+      if (x > 0) push(p - 1);
+      if (x + 1 < w) push(p + 1);
+      if (y > 0) push(p - w);
+      if (y + 1 < h) push(p + w);
+    }
+    let holes = 0;
+    for (let i = 0; i < n; i++) if (!bin[i] && !bg[i]) holes++;
+    const solidity = fg / max(1, (x1 - x0 + 1) * (y1 - y0 + 1));
+    const compactness = edge / max(1, sqrt(fg));
+    const holeRatio = holes / max(1, fg);
+    const topFrac = topT / max(1, w);
+    const botFrac = botT / max(1, w);
+    const leftFrac = leftT / max(1, h);
+    const rightFrac = rightT / max(1, h);
+    const borderFrac = (topT + botT + leftT + rightT) / max(1, 2 * (w + h));
+    const heavySides =
+      (topFrac >= 0.22 ? 1 : 0) +
+      (botFrac >= 0.22 ? 1 : 0) +
+      (leftFrac >= 0.22 ? 1 : 0) +
+      (rightFrac >= 0.22 ? 1 : 0);
+    // Strict silhouette integrity for Pop-out: reject punched-out interior holes
+    // (> 4.5%, e.g. erased camera nameplates), side-sliced subjects (> 12% on left,
+    // right, or top edge), and wide bottom table/concrete slabs (> 38% bottom edge).
+    const heroReady =
+      solidity >= 0.36 &&
+      compactness <= 12.0 &&
+      holeRatio <= 0.045 &&
+      borderFrac <= 0.16 &&
+      heavySides <= 1 &&
+      topFrac <= 0.08 &&
+      leftFrac <= 0.08 &&
+      rightFrac <= 0.08 &&
+      botFrac <= 0.38;
+    return { heroReady, cov, solidity, compactness, holeRatio, borderFrac, heavySides };
+  }
+
   function subject(S, src, matte) {
     const { w, h } = S,
       m = heightMesh(98, 98),
@@ -2494,7 +2812,47 @@ function opticalBench() {
       (matte.skyline ? (S.mount.inward ? 0.537 : 0.614) : S.mount.inward ? 0.638 : 0.805) * h * ratio,
     );
     const dh = dw / ratio;
-    const fill = (x, y) => scalar(dist, mw, mh, x * mw - 0.5, y * mh - 0.5);
+    let dLo = 0,
+      dSpan = 1;
+    const hasDepth = !!(src.depthMap && !src.aiOff && src.depthW > 1 && src.depthH > 1);
+    if (hasDepth) {
+      let lo = 255,
+        hi = 0;
+      const dw0 = src.depthW,
+        dh0 = src.depthH;
+      for (let j = 0; j < mh; j += 2) {
+        const dy = min(dh0 - 1, floor(((j + 0.5) * dh0) / mh));
+        for (let i = 0; i < mw; i += 2) {
+          if (matte.alpha[i + j * mw] < 0.25) continue;
+          const dx = min(dw0 - 1, floor(((i + 0.5) * dw0) / mw));
+          const val = src.depthMap[dx + dy * dw0];
+          if (val < lo) lo = val;
+          if (val > hi) hi = val;
+        }
+      }
+      if (hi > lo + 8) {
+        dLo = lo;
+        dSpan = hi - lo;
+      }
+    }
+    const sampleDepth = (x, y) => {
+      const fx = clamp(x, 0, 1) * (src.depthW - 1),
+        fy = clamp(y, 0, 1) * (src.depthH - 1);
+      const ix = floor(fx),
+        iy = floor(fy),
+        tx = fx - ix,
+        ty = fy - iy;
+      const ix1 = min(src.depthW - 1, ix + 1),
+        iy1 = min(src.depthH - 1, iy + 1);
+      const a = src.depthMap[ix + iy * src.depthW],
+        b = src.depthMap[ix1 + iy * src.depthW];
+      const c = src.depthMap[ix + iy1 * src.depthW],
+        d = src.depthMap[ix1 + iy1 * src.depthW];
+      return clamp((mix(mix(a, b, tx), mix(c, d, tx), ty) - dLo) / dSpan);
+    };
+    const fill = hasDepth
+      ? (x, y) => 0.34 * scalar(dist, mw, mh, x * mw - 0.5, y * mh - 0.5) + 0.66 * sampleDepth(x, y)
+      : (x, y) => scalar(dist, mw, mh, x * mw - 0.5, y * mh - 0.5);
 
     // Bound a complete loop against the physical display, not the smaller
     // virtual frame. Use actual silhouette supports, not the transparent corners
@@ -2540,9 +2898,13 @@ function opticalBench() {
         ? S.mount.inward
           ? 0.502
           : 0.552
-        : S.mount.inward
-          ? 0.44
-          : 0.489;
+        : src.backdrop && matte.neural
+          ? S.mount.inward
+            ? 0.465
+            : 0.514
+          : S.mount.inward
+            ? 0.44
+            : 0.489;
     const baseX = S.mount.inward ? 0.006 : 0.034;
     const comfort = anchored
       ? 1
@@ -2639,8 +3001,228 @@ function opticalBench() {
       }
     return { data: copy, w, h };
   }
-  function landscape(S, src) {
+  // For portrait, square, and 4:3 photos placed inside the wide L-corner Portal,
+  // pure horizontal cover-crop discards 35–75% of the photo's height (cutting off
+  // heads, cup rims, camera lenses, or dogs near the bottom). Build a recessed
+  // 3D architectural shadowbox texture & matching depth map at the portal's true
+  // inner aspect ratio so 100% of the vertical subject stays unclipped while
+  // darkened ambient glass wings fill the left/right chamber seamlessly.
+  function portalAlcove(src, targetAspect, padTopFrac = 0, padBotFrac = 0) {
+    const sw = src.w,
+      sh = src.h;
+    const keepV = clamp(1 - padTopFrac - padBotFrac, 0.35, 1);
+    const th = max(sh, round(sh / keepV));
+    const padT = min(th - sh, max(0, round(th * padTopFrac)));
+    const padB = max(0, th - sh - padT);
+    const tw = max(sw + 8, round(th * targetAspect));
+    const padL = floor((tw - sw) * 0.5);
+    const scale = min(1, 240 / max(tw, th));
+    const bw = max(8, round(tw * scale)),
+      bh = max(8, round(th * scale));
+    const br = new Float32Array(bw * bh),
+      bg = new Float32Array(bw * bh),
+      bb = new Float32Array(bw * bh);
+    // Extend clamped boundary regions into the ambient wings (left/right and optional
+    // top/bottom shadowbox margins) so edge hues match continuously on all four sides.
+    for (let j = 0, p = 0; j < bh; j++) {
+      const ty = ((j + 0.5) * th) / bh;
+      let ly = ty - padT;
+      if (ly < 0) ly = min(sh - 1, abs(ly) * 0.45);
+      else if (ly >= sh) ly = max(0, sh - 1 - (ly - (sh - 1)) * 0.45);
+      const sy = clamp(floor(ly), 0, sh - 1);
+      for (let i = 0; i < bw; i++, p++) {
+        const tx = ((i + 0.5) * tw) / bw;
+        let lx = tx - padL;
+        if (lx < 0) lx = min(sw - 1, abs(lx) * 0.45);
+        else if (lx >= sw) lx = max(0, sw - 1 - (lx - (sw - 1)) * 0.45);
+        const sx = clamp(floor(lx), 0, sw - 1);
+        const c = src.data[sy * sw + sx];
+        br[p] = c & 255;
+        bg[p] = (c >> 8) & 255;
+        bb[p] = (c >> 16) & 255;
+      }
+    }
+    const rad = max(5, round(bw * 0.065));
+    soften(br, bw, bh, rad, 2);
+    soften(bg, bw, bh, rad, 2);
+    soften(bb, bw, bh, rad, 2);
+
+    const out = new Uint32Array(tw * th);
+    const featherX = max(14, round(sw * 0.085));
+    const featherTop = padT > 0 ? max(10, round(sh * 0.045)) : 0;
+    const featherBot = padB > 0 ? max(10, round(sh * 0.045)) : 0;
+    const wingW = max(1, padL);
+    const wingT = max(1, padT);
+    const wingB = max(1, padB);
+    for (let j = 0; j < th; j++) {
+      const bj = clamp(((j + 0.5) * bh) / th - 0.5, 0, bh - 1);
+      const ly = j - padT;
+      const inY = ly >= 0 && ly < sh;
+      const outY = ly < 0 ? clamp(-ly / wingT) : ly >= sh ? clamp((ly - (sh - 1)) / wingB) : 0;
+      const blendTop = featherTop > 0 ? smooth(0, featherTop, ly) : 1;
+      const blendBot = featherBot > 0 ? smooth(0, featherBot, sh - 1 - ly) : 1;
+      const blendY = inY ? blendTop * blendBot : 0;
+      const rowOut = j * tw,
+        rowSrc = inY ? ly * sw : 0;
+      for (let i = 0; i < tw; i++) {
+        const bi = clamp(((i + 0.5) * bw) / tw - 0.5, 0, bw - 1);
+        const lx = i - padL;
+        const outX = lx < 0 ? clamp(-lx / wingW) : lx >= sw ? clamp((lx - (sw - 1)) / wingW) : 0;
+        const outDist = max(outX, outY);
+        const vig = mix(0.56, 0.24, smooth(0, 1, outDist));
+        const ar = scalar(br, bw, bh, bi, bj) * vig;
+        const ag = scalar(bg, bw, bh, bi, bj) * vig;
+        const ab = scalar(bb, bw, bh, bi, bj) * vig;
+        if (inY && lx >= 0 && lx < sw) {
+          const blend = smooth(0, featherX, min(lx, sw - 1 - lx)) * blendY;
+          const c = src.data[rowSrc + lx];
+          const r = mix(ar, c & 255, blend);
+          const g = mix(ag, (c >> 8) & 255, blend);
+          const b = mix(ab, (c >> 16) & 255, blend);
+          out[rowOut + i] = pixel(r, g, b);
+        } else {
+          out[rowOut + i] = pixel(ar, ag, ab);
+        }
+      }
+    }
+    let extDepth = null,
+      extDW = 0,
+      extDH = 0;
+    if (src.depthMap && !src.aiOff && src.depthW > 1 && src.depthH > 1) {
+      extDH = max(src.depthH, round(src.depthH / keepV));
+      extDW = max(src.depthW + 4, round(extDH * targetAspect));
+      extDepth = new Uint8Array(extDW * extDH);
+      const dPadL = floor((extDW - src.depthW) * 0.5);
+      const dPadT = min(extDH - src.depthH, max(0, round(extDH * padTopFrac)));
+      const dPadB = max(0, extDH - src.depthH - dPadT);
+      const dWingX = max(1, dPadL);
+      const dWingT = max(1, dPadT);
+      const dWingB = max(1, dPadB);
+      const dFloat = new Float32Array(extDW * extDH);
+      // C1-continuous depth extension across all four photo-to-wing boundaries: zero cliff, zero seam!
+      for (let j = 0; j < extDH; j++) {
+        const rO = j * extDW;
+        const ly = j - dPadT;
+        const sy = clamp(ly, 0, src.depthH - 1);
+        const rS = sy * src.depthW;
+        const outY = ly < 0 ? clamp(-ly / dWingT) : ly >= src.depthH ? clamp((ly - (src.depthH - 1)) / dWingB) : 0;
+        for (let i = 0; i < extDW; i++) {
+          const lx = i - dPadL;
+          if (lx >= 0 && lx < src.depthW && ly >= 0 && ly < src.depthH) {
+            dFloat[rO + i] = src.depthMap[rS + lx];
+          } else {
+            const edgeX = clamp(lx, 0, src.depthW - 1);
+            const outX = lx < 0 ? clamp(-lx / dWingX) : lx >= src.depthW ? clamp((lx - (src.depthW - 1)) / dWingX) : 0;
+            const outFrac = max(outX, outY);
+            const edgeVal = src.depthMap[rS + edgeX];
+            dFloat[rO + i] = mix(edgeVal, min(edgeVal, 38), smooth(0, 1, outFrac));
+          }
+        }
+      }
+      soften(dFloat, extDW, extDH, max(2, round(extDW * 0.015)), 1);
+      for (let j = 0; j < extDH; j++) {
+        const rO = j * extDW;
+        const ly = j - dPadT;
+        const rS = clamp(ly, 0, src.depthH - 1) * src.depthW;
+        for (let i = 0; i < extDW; i++) {
+          const lx = i - dPadL;
+          if (lx >= 0 && lx < src.depthW && ly >= 0 && ly < src.depthH) {
+            const keepX = smooth(0, max(4, round(src.depthW * 0.08)), min(lx, src.depthW - 1 - lx));
+            const keepY =
+              padT > 0 || padB > 0
+                ? smooth(0, max(3, round(src.depthH * 0.04)), min(ly, src.depthH - 1 - ly))
+                : 1;
+            extDepth[rO + i] = round(clamp(mix(dFloat[rO + i], src.depthMap[rS + lx], keepX * keepY), 0, 255));
+          } else {
+            extDepth[rO + i] = round(clamp(dFloat[rO + i], 0, 255));
+          }
+        }
+      }
+    }
+    return {
+      w: tw,
+      h: th,
+      data: out,
+      aiOff: src.aiOff,
+      depthMap: extDepth,
+      depthW: extDW,
+      depthH: extDH,
+      photoX0: padL / tw,
+      photoX1: (padL + sw) / tw,
+      photoY0: padT / th,
+      photoY1: (padT + sh) / th,
+      photoFillX: sw / tw,
+    };
+  }
+
+  function landscape(S, origSrc, fullBleed = false) {
     const { w, h } = S;
+    // Measure exact portal glass opening & per-column unclipped top/bottom bevel from S.edge
+    let ox0 = w,
+      oy0 = h,
+      ox1 = 0,
+      oy1 = 0;
+    const colTop = new Int32Array(w).fill(h);
+    const colBot = new Int32Array(w).fill(-1);
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        if (!S.edge[row + x]) {
+          if (x < ox0) ox0 = x;
+          if (x > ox1) ox1 = x;
+          if (y < oy0) oy0 = y;
+          if (y > oy1) oy1 = y;
+          if (y < colTop[x]) colTop[x] = y;
+          if (y > colBot[x]) colBot[x] = y;
+        }
+      }
+    }
+    const openW = ox1 > ox0 ? ox1 - ox0 + 1 : w;
+    const openH = oy1 > oy0 ? oy1 - oy0 + 1 : h;
+    const openCx = ox1 > ox0 ? (ox0 + ox1) * 0.5 : w * 0.5;
+    const midX = clamp(round(openCx), 0, w - 1);
+    const cy0 = colBot[midX] >= colTop[midX] ? colTop[midX] : oy0;
+    const cy1 = colBot[midX] >= colTop[midX] ? colBot[midX] : oy1;
+    const centerOpenH = cy1 > cy0 ? cy1 - cy0 + 1 : openH * 0.84;
+    const openCy = oy1 > oy0 ? (oy0 + oy1) * 0.5 : h * 0.5;
+    const alcoveAspect = openW / max(1, centerOpenH);
+    const openAspect = openW / max(1, openH);
+    // Preserve 100% subject height across the full sloped corner opening and entire 6s
+    // motion cycle for any photo meaningfully taller than the corner portal opening
+    // (3:2 DSLR/phone, 4:3, 1:1, portrait). Widescreen (16:9+) stays full-bleed.
+    const useAlcove = !fullBleed && origSrc.w / max(1, origSrc.h) < alcoveAspect * 0.94;
+    let src = origSrc;
+    if (useAlcove) {
+      let safeY0 = cy0,
+        safeY1 = cy1;
+      for (let it = 0; it < 2; it++) {
+        const sH = max(1, safeY1 - safeY0 + 1);
+        const photoH = sH * 0.96;
+        const photoW = min(openW * 0.92, photoH * (origSrc.w / max(1, origSrc.h)));
+        // Measure true sloped-bevel clearance across the central 76% subject span
+        // (outer 12% edges feather smoothly into the ambient shadowbox wings).
+        const xMin = clamp(floor(openCx - photoW * 0.38), ox0, ox1);
+        const xMax = clamp(ceil(openCx + photoW * 0.38), ox0, ox1);
+        let topWorst = oy0,
+          botWorst = oy1;
+        for (let x = xMin; x <= xMax; x++) {
+          if (colBot[x] >= colTop[x]) {
+            if (colTop[x] > topWorst) topWorst = colTop[x];
+            if (colBot[x] < botWorst) botWorst = colBot[x];
+          }
+        }
+        if (botWorst > topWorst + 20) {
+          safeY0 = topWorst;
+          safeY1 = botWorst;
+        }
+      }
+      const safeH = max(1, safeY1 - safeY0 + 1);
+      const breathPad = safeH * 0.022;
+      const padTopFrac = clamp((safeY0 - oy0 + breathPad) / max(1, openH), 0, 0.22);
+      const padBotFrac = clamp((oy1 - safeY1 + breathPad) / max(1, openH), 0, 0.22);
+      src = portalAlcove(origSrc, openAspect, padTopFrac, padBotFrac);
+    }
+
     const m = heightMesh(134, 93),
       { v, cols, rows } = m;
     const sw = src.w,
@@ -2660,19 +3242,73 @@ function opticalBench() {
       }
     const stone = dull > 0.99 * lum.length;
     const smoothL = soften(lum.slice(), cols + 1, rows + 1, 2, 2);
-    for (let j = 0, i = 0; j <= rows; j++)
-      for (let k = 0; k <= cols; k++, i++) {
-        const y = j / rows;
-        const texture =
-          abs(smoothL[i] - lum[i]) +
-          0.33 * (abs(lum[j ? i - cols - 1 : i] - lum[i]) + abs(lum[k ? i - 1 : i] - lum[i]));
-        heights[i] = clamp(
-          0.045 + 0.681 * smooth(0.195, 1, y) + 0.144 * (1 - smoothL[i]) + 0.143 * clamp(texture * 3.5),
-        );
+    const hasDepth = !!(src.depthMap && !src.aiOff && src.depthW > 1 && src.depthH > 1);
+    if (hasDepth) {
+      const dw0 = src.depthW,
+        dh0 = src.depthH;
+      for (let j = 0, i = 0; j <= rows; j++) {
+        const fy = (j / rows) * (dh0 - 1),
+          iy = floor(fy),
+          ty = fy - iy,
+          iy1 = min(dh0 - 1, iy + 1);
+        for (let k = 0; k <= cols; k++, i++) {
+          const fx = (k / cols) * (dw0 - 1),
+            ix = floor(fx),
+            tx = fx - ix,
+            ix1 = min(dw0 - 1, ix + 1);
+          const a = src.depthMap[ix + iy * dw0],
+            b = src.depthMap[ix1 + iy * dw0];
+          const c = src.depthMap[ix + iy1 * dw0],
+            d = src.depthMap[ix1 + iy1 * dw0];
+          heights[i] = clamp(0.05 + 0.92 * (mix(mix(a, b, tx), mix(c, d, tx), ty) / 255));
+        }
       }
-    soften(heights, cols + 1, rows + 1, 2, 2);
+      soften(heights, cols + 1, rows + 1, useAlcove ? 2 : 1, useAlcove ? 2 : 1);
+    } else {
+      for (let j = 0, i = 0; j <= rows; j++)
+        for (let k = 0; k <= cols; k++, i++) {
+          const y = j / rows;
+          const texture =
+            abs(smoothL[i] - lum[i]) +
+            0.33 * (abs(lum[j ? i - cols - 1 : i] - lum[i]) + abs(lum[k ? i - 1 : i] - lum[i]));
+          heights[i] = clamp(
+            0.045 + 0.681 * smooth(0.195, 1, y) + 0.144 * (1 - smoothL[i]) + 0.143 * clamp(texture * 3.5),
+          );
+        }
+      soften(heights, cols + 1, rows + 1, 2, 2);
+    }
     const zbuf = new Float32Array(w * h);
-    const cover = max(w / sw, h / sh);
+    const cover = useAlcove
+      ? max(openW / sw, (openH * 1.01) / sh)
+      : max(w / sw, h / sh);
+    // Compute exact peak horizontal/vertical depth slopes across the active photo region
+    // so displacement stays strictly inside the non-folding mesh Jacobian envelope (zero
+    // inverted triangles or broken rigid rims on mugs, lenses, bottles, or frames).
+    const pk0 = useAlcove ? max(0, floor(src.photoX0 * cols) - 1) : 0;
+    const pk1 = useAlcove ? min(cols - 1, ceil(src.photoX1 * cols) + 1) : cols - 1;
+    const pj0 = useAlcove ? max(0, floor(src.photoY0 * rows) - 1) : 0;
+    const pj1 = useAlcove ? min(rows - 1, ceil(src.photoY1 * rows) + 1) : rows - 1;
+    let maxDzDx = 0,
+      maxDzDy = 0;
+    for (let j = pj0; j <= pj1; j++) {
+      const t = j / rows;
+      const t1 = min(1, (j + 1) / rows);
+      for (let k = pk0; k <= pk1; k++) {
+        const u = k / cols;
+        const u1 = min(1, (k + 1) / cols);
+        const idx = j * (cols + 1) + k;
+        const e0 = smooth(0, 0.12, min(u, 1 - u, t, 1 - t));
+        const ex1 = smooth(0, 0.12, min(u1, 1 - u1, t, 1 - t));
+        const gx = abs(ex1 * (heights[idx + 1] - 0.25) - e0 * (heights[idx] - 0.25));
+        if (gx > maxDzDx) maxDzDx = gx;
+        if (j < rows) {
+          const ey1 = smooth(0, 0.12, min(u, 1 - u, t1, 1 - t1));
+          const gy = abs(ey1 * (heights[idx + cols + 1] - 0.42) - e0 * (heights[idx] - 0.42));
+          if (gy > maxDzDy) maxDzDy = gy;
+        }
+      }
+    }
+    const photoFillX = useAlcove ? src.photoFillX : 1;
     // An ultrawide image can put its most conspicuous skyline behind a
     // pillar. Look for a continuous, high-contrast crest in the upper band;
     // leave featureless skies and ordinary camera ratios centred.
@@ -2699,32 +3335,133 @@ function opticalBench() {
         }
       }
     }
+    // Saliency-guided Portal smart-crop: find the vertical window of height
+    // visFrac = h / (sh * cover) that captures the maximum visual interest
+    // (local texture energy + colour saturation + foreground depth, plus AI
+    // mask weight only when the mask covers a genuine subject >= 20% of frame).
+    // This keeps bouquet blossoms, portrait heads, camera lenses, and market
+    // stalls cleanly framed instead of letting a 9% corner fragment hijack crop.
+    let aiFocalX = null,
+      aiFocalY = null;
+    const baseDy = sh * cover;
+    const baseDx = sw * cover;
+    const hasAiMask = !!(src.aiAlpha && !src.aiOff && src.aiW > 1 && src.aiH > 1);
+    let aiFrac = 0;
+    if (hasAiMask) {
+      let cnt = 0;
+      const tot = src.aiW * src.aiH;
+      for (let idx = 0; idx < tot; idx++) if (src.aiAlpha[idx] >= 96) cnt++;
+      aiFrac = cnt / max(1, tot);
+    }
+    const useAiBonus = !useAlcove && hasAiMask && aiFrac >= 0.2;
+    if (!useAlcove && (baseDy > h * 1.12 || useAiBonus)) {
+      const rowScore = new Float64Array(rows + 1);
+      const colScore = new Float64Array(cols + 1);
+      for (let j = 0; j <= rows; j++) {
+        const yNorm = j / rows;
+        const syImg = min(sh - 1, floor(yNorm * sh));
+        // Gentle upper-portrait bias (crowns, faces, blossoms sit above stems/feet)
+        const yPrior = sh > sw ? 1.18 - 0.36 * yNorm : 1.0 - 0.15 * abs(yNorm - 0.48);
+        for (let k = 0; k <= cols; k++) {
+          const xNorm = k / cols;
+          const sxImg = min(sw - 1, floor(xNorm * sw));
+          const mIdx = j * (cols + 1) + k;
+          const c = src.data[syImg * sw + sxImg];
+          const cr = c & 255,
+            cg = (c >> 8) & 255,
+            cb = (c >> 16) & 255;
+          const sat = (max(cr, cg, cb) - min(cr, cg, cb)) / 255;
+          const detail = min(1, abs(lum[mIdx] - smoothL[mIdx]) * 8);
+          const xPrior = 0.65 + 0.35 * Math.exp(-3.2 * (xNorm - 0.5) * (xNorm - 0.5));
+          let aiW = 0;
+          if (useAiBonus) {
+            const ax = min(src.aiW - 1, floor(xNorm * src.aiW));
+            const ay = min(src.aiH - 1, floor(yNorm * src.aiH));
+            aiW = src.aiAlpha[ay * src.aiW + ax] / 255;
+          }
+          const depthW = hasDepth ? 0.45 + 0.55 * heights[mIdx] : 1.0;
+          const s = (0.12 + 1.35 * detail + 0.95 * sat + 0.65 * aiW) * depthW * xPrior * yPrior;
+          rowScore[j] += s;
+          colScore[k] += s;
+        }
+      }
+      if (baseDy > h * 1.12) {
+        const winRows = max(4, min(rows, round((h / baseDy) * rows)));
+        let cur = 0;
+        for (let j = 0; j < winRows; j++) cur += rowScore[j];
+        let bestSum = cur,
+          bestStart = 0;
+        for (let j = 1; j <= rows - winRows + 1; j++) {
+          cur += rowScore[j + winRows - 1] - rowScore[j - 1];
+          if (cur > bestSum) {
+            bestSum = cur;
+            bestStart = j;
+          }
+        }
+        aiFocalY = clamp((bestStart + winRows * 0.5) / rows, 0.14, 0.86);
+      }
+      if (baseDx > w * 1.12) {
+        const winCols = max(4, min(cols, round((w / baseDx) * cols)));
+        let cur = 0;
+        for (let k = 0; k < winCols; k++) cur += colScore[k];
+        let bestSum = cur,
+          bestStart = 0;
+        for (let k = 1; k <= cols - winCols + 1; k++) {
+          cur += colScore[k + winCols - 1] - colScore[k - 1];
+          if (cur > bestSum) {
+            bestSum = cur;
+            bestStart = k;
+          }
+        }
+        aiFocalX = clamp((bestStart + winCols * 0.5) / cols, 0.14, 0.86);
+      }
+    }
     S.mono = stone;
-    S.focal = interest;
+    S.focal = aiFocalX !== null ? aiFocalX : interest;
 
     return (p, look, o) => {
       const theta = p * TAU;
       const motion = clamp(0.24 + o.strength * 0.87) * o.depth;
       const xMove = clamp((0.68 * sin(theta - 0.22) + look * 0.97) * motion, -1, 1);
-      const yMove = 0.037 * cos(theta) * motion;
-      const scale = max(1, o.zoom) * (1 + 0.078 * motion);
+      const yMove = (useAlcove ? 0.022 : 0.037) * cos(theta) * motion;
+      const scale = max(1, o.zoom) * (1 + (useAlcove ? 0.02 : 0.078) * motion);
       const dx = sw * cover * scale,
         dy = sh * cover * scale;
-      const maxX = 0.469 * (dx - w),
-        maxY = 0.458 * (dy - h) + 0.04 * h;
-      const biasX = clamp((0.5 - interest) * dx, -0.913 * maxX, 0.913 * maxX);
-      const biasY = interest === 0.5 ? 0 : maxY * 0.89;
-      const centreX = w / 2 + mix(biasX, o.pan > 0.5 ? -maxX : maxX, abs(o.pan - 0.5) * 2);
-      const centreY = h / 2 + mix(biasY, o.tilt > 0.5 ? -maxY : maxY, abs(o.tilt - 0.5) * 2);
+      const maxX = useAlcove ? max(0, 0.469 * (dx - openW)) : 0.469 * (dx - w);
+      const maxY = useAlcove ? max(0, 0.469 * (dy - openH)) : 0.458 * (dy - h) + 0.04 * h;
+      const fx = aiFocalX !== null ? aiFocalX : interest;
+      const biasX = useAlcove ? 0 : clamp((0.5 - fx) * dx, -0.913 * maxX, 0.913 * maxX);
+      const biasY = useAlcove
+        ? 0
+        : aiFocalY !== null
+          ? clamp((0.5 - aiFocalY) * dy, -0.913 * maxY, 0.913 * maxY)
+          : interest === 0.5
+            ? sh > sw
+              ? maxY * 0.14
+              : 0
+            : maxY * 0.22;
+      const baseCx = useAlcove ? openCx : w / 2;
+      const baseCy = useAlcove ? openCy : h / 2;
+      const centreX = baseCx + mix(biasX, o.pan > 0.5 ? -maxX : maxX, abs(o.pan - 0.5) * 2);
+      const centreY = baseCy + mix(biasY, o.tilt > 0.5 ? -maxY : maxY, abs(o.tilt - 0.5) * 2);
+      const cellDx = dx / cols;
+      const cellDy = dy / rows;
+      const safeShiftX = maxDzDx > 1e-4 ? (0.42 * cellDx) / maxDzDx : w * 0.166;
+      const shiftX = min(w * 0.166 * photoFillX, safeShiftX);
+      const safeShiftY = maxDzDy > 1e-4 ? (0.42 * cellDy) / maxDzDy : h;
+      const yDisp = h * yMove;
+      const shiftY = abs(yDisp) > safeShiftY ? Math.sign(yDisp) * safeShiftY : yDisp;
       for (let j = 0, i = 0, k = 0; j <= rows; j++)
         for (let l = 0; l <= cols; l++, i += 6, k++) {
           const u = l / cols,
             t = j / rows,
             z = heights[k];
           const edge = smooth(0, 0.12, min(u, 1 - u, t, 1 - t));
-          const f = 1 / (1 - (0.064 + 0.03 * cos(theta)) * z * motion);
-          v[i] = centreX + ((u - 0.5) * dx + w * xMove * (z - 0.25) * 0.166 * edge) * f;
-          v[i + 1] = centreY + ((t - 0.5) * dy + h * yMove * (z - 0.42) * edge) * f;
+          const f = useAlcove
+            ? 1 / (1 - (0.036 + 0.016 * cos(theta)) * (z - 0.5) * motion)
+            : 1 / (1 - (0.064 + 0.03 * cos(theta)) * z * motion);
+          v[i] = centreX + ((u - 0.5) * dx + shiftX * xMove * (z - 0.25) * edge) * f;
+          v[i + 1] = centreY + ((t - 0.5) * dy + shiftY * (z - 0.42) * edge) * f;
           v[i + 2] = z;
           v[i + 3] = u * f;
           v[i + 4] = t * f;
@@ -3245,7 +3982,36 @@ function opticalBench() {
     }
     let render;
     if (mode === "ocean") render = (p, look, opts) => ocean(bg, p, false, look, opts);
-    if (mode === "pop") render = subject(bg, asset, matte);
+    if (mode === "pop") {
+      if (opts.backdrop && asset?.backdrop?.data && !asset.aiOff && (matte.neural || matte.hasAlpha)) {
+        const portalBg = room(g, "portal", w, h);
+        const portalDraw = landscape(portalBg, asset.backdrop, true);
+        const portalOpts = { ...opts, mode: "portal", strength: clamp(opts.strength * 0.72), zoom: 1 };
+        const baseSnap = bg.o.data.slice();
+        const subjectDraw = subject(bg, asset, matte);
+        render = (p, look, o) => {
+          const pf = portalDraw(p, look, { ...portalOpts, depth: o.depth, pan: o.pan, tilt: o.tilt });
+          const dst = bg.o.data;
+          for (let i = 0; i < dst.length; i++) {
+            if (!bg.edge[i] && bg.depth[i] > 0) {
+              const pcol = pf.data[i],
+                d = bg.depth[i] / 255,
+                dim = 0.6 + 0.32 * (1 - d * 0.45);
+              dst[i] =
+                (255 << 24) |
+                ((((pcol >> 16) & 255) * dim) << 16) |
+                ((((pcol >> 8) & 255) * dim) << 8) |
+                ((pcol & 255) * dim);
+            } else {
+              dst[i] = baseSnap[i];
+            }
+          }
+          return subjectDraw(p, look, o);
+        };
+      } else {
+        render = subject(bg, asset, matte);
+      }
+    }
     if (mode === "portal") render = landscape(bg, asset);
     if (mode === "mesh") render = model(bg, asset, opts);
     return { g, mode, opts, bg, matte, draw: (p = 0, look = 0) => render(p, look, opts) };
@@ -3261,6 +4027,8 @@ function opticalBench() {
   return {
     axes,
     fromPixels,
+    cleanNeuralMask,
+    evalNeuralHero,
     studio,
     analyse,
     cutout,
@@ -3303,6 +4071,7 @@ function sheet(strip, s, format, compressed) {
     }
     return out;
   }
+
   const W = format === "letter" ? 279.4 : 297,
     H = format === "letter" ? 215.9 : 210;
   const k = Math.min(1, (W - 28) / (s.left + s.right + s.gap[0] + s.gap[1]), (H - 65) / s.height);
@@ -3631,7 +4400,7 @@ function printSheet(strip, s, format = "a4") {
 }
 // Assemble a fresh proof from the static layout and the selected art only.
 // A browser extension's nodes, file paths and previous content must never enter a proof.
-function packHTML(layout, state, lensEngine, pdfEngine, app) {
+function packHTML(layout, state, lensEngine, pdfEngine, app, exportLayout = layout) {
   const safe = (value) =>
     JSON.stringify(value)
       .replaceAll("<", "\\u003c")
@@ -3640,7 +4409,7 @@ function packHTML(layout, state, lensEngine, pdfEngine, app) {
   const body = [lensEngine, pdfEngine, app, packHTML].map((f) => f.toString()).join("\n");
   const run =
     "const C=opticalBench();viewer(state=>packHTML(" +
-    safe(layout) +
+    safe(exportLayout) +
     ",state,opticalBench,sheet,viewer));";
   const end = "</" + "script>";
   return (
@@ -3656,10 +4425,15 @@ function packHTML(layout, state, lensEngine, pdfEngine, app) {
     "</body></html>"
   );
 }
-function documentHTML(spec, asset, phase = 0.2, format = "a4", config = {}) {
+function documentHTML(spec, asset, phase = 0.2, format = "a4", config = {}, runtime = {}) {
   let encoded = asset;
   if (asset?.data)
     encoded = { src: "data:image/png;base64," + encodePNG(asset, true).toString("base64") };
+  const onlineAI = !!runtime?.onlineAI;
+  const offlineCSP =
+    "default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'";
+  const onlineCSP =
+    "default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; connect-src https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co https://*.xethub.hf.co blob: data:; worker-src blob: https://cdn.jsdelivr.net; base-uri 'none'; form-action 'none'";
   const svg = (d, fill = "none") =>
     "<" +
     'svg viewBox="0 0 24 24" aria-hidden="true" fill="' +
@@ -3732,7 +4506,7 @@ function documentHTML(spec, asset, phase = 0.2, format = "a4", config = {}) {
   const layout = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="__CREASERAY_CSP__">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0d1015">
 <meta name="description" content="Turn a photo or OBJ into a corner display, a print you can fold, or a player-ready strip. Works offline in the browser.">
@@ -3752,8 +4526,13 @@ button:active{background:#303940}
 button:disabled{opacity:.49;cursor:default}
 button:focus-visible,a:focus-visible,summary:focus-visible,canvas:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--aqua);outline-offset:2px}
 svg{flex:none;display:block;width:21px;height:21px}h1,h2,h3,p{margin:0}
-header,.row,.transport,.tools,.asset,.brand,.segments,nav,#export,#pick,.auto,#tone-row,#direction{display:flex;align-items:center}
-header,.row,.auto,#direction{justify-content:space-between}
+header,.row,.transport,.tools,.asset,.brand,.segments,nav,#export,#pick,.auto,#tone-row,#backdrop-row,#ai-row,#direction{display:flex;align-items:center}
+header,.row,.auto,#ai-row,#backdrop-row,#direction{justify-content:space-between}
+#ai-row{margin-top:8px;padding:7px 10px;border-radius:9px;background:#141b23;border:1px solid #24303c;font-size:13.5px;color:#b8c7d4;gap:8px}
+#ai-status{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ai-toggle{flex:none;padding:4px 10px;font-size:13px;border-radius:7px;background:#1f2a35;color:var(--aqua)}
+#ai-toggle[aria-pressed=false]{color:#a4aeba;background:#182029}
+#backdrop-row{margin:10px 0 4px;font-size:15px;color:#c9d3dc}
 header{height:var(--bar);padding:0 var(--pad);background:#0e1217;border-bottom:1px solid var(--rim);position:relative;z-index:1}
 .brand{font-weight:695;font-size:25px;letter-spacing:-1px;gap:11px}
 .brand svg{width:39px;height:39px}
@@ -3780,6 +4559,7 @@ main{height:calc(100dvh - var(--bar));display:grid;grid-template-columns:minmax(
 #drop{display:flex;position:absolute;inset:7%;align-items:center;justify-content:center;gap:16px;border:2px dashed var(--aqua);background:#0c1622e3;pointer-events:none;font-weight:600;border-radius:16px;font-size:20px}
 #peek,#paperBar{position:absolute;right:22px;bottom:18px}
 #paperBar{right:auto;left:22px}
+#ai-busy{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);padding:8px 15px;border-radius:999px;background:#101924eb;color:#dffbf6;border:1px solid #3ce9ce59;box-shadow:0 4px 18px #0006;font-size:14px;font-weight:520;pointer-events:none;max-width:90%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #peek button,#paperBar button{color:#fff;background:#121b25ea;box-shadow:0 1px 4px #0003,inset 0 0 0 1px #ffffff2b;font-size:15px;min-height:42px;padding:0 13px}
 #peek button:hover,#paperBar button:hover{background:#27323f}
 .transport{gap:17px;padding:0 23px;min-height:72px;background:#0d1117;border-top:1px solid var(--rim);flex:none;color:#b9c5d1}
@@ -3984,6 +4764,7 @@ body.pair #screen{cursor:none}
     <div id="stage">
       <canvas id="screen" width="1140" height="720" tabindex="0" data-en-tip="Drag to shift the view" data-zh-tip="拖动观察视差"></canvas>
       <div id="drop" hidden>${ic("add")}${tr("Drop a photo or OBJ here", "松开即可导入照片或 OBJ")}</div>
+      <div id="ai-busy" hidden></div>
       <div id="peek" hidden>${toggle("return", "eye", "Viewing point", "回到视点")}</div>
       <div id="paperBar" hidden>${toggle("fold", "unfold", "Unfold", "展开")}</div>
     </div>
@@ -4012,6 +4793,7 @@ body.pair #screen{cursor:none}
       <div id="photo-modes" hidden>
         <div class="segments">${toggle("pop", "", "Pop-out", "破框")}${toggle("portal", "", "Portal", "全景窗")}${toggle("fit", "", "Fit", "原图")}</div>
         <div class="auto">${toggle("auto", "", "Auto", "自动选择")}<span id="advice"></span>${toggle("refine", "", "Refine", "修边")}</div>
+        <div id="ai-row" hidden><span id="ai-status"></span><button type="button" id="ai-toggle" aria-pressed="true">${tr("Local AI", "本地 AI")}</button></div>
       </div>
       <div id="materials" hidden>
         <div class="segments">${toggle("gold", "", "Brass", "黄铜")}${toggle("jade", "", "Jade", "青玉")}${toggle("titanium", "", "Titanium", "钛银")}</div>
@@ -4019,12 +4801,14 @@ body.pair #screen{cursor:none}
       ${row("strength", "Pop-out", "破框强度")}
       ${row("key", "Background removal", "抠图阈值")}
       ${row("depth", "Parallax", "景深视差")}
+      ${row("depthCut", "Foreground slice", "前景裁切")}
       ${row("zoom", "Size", "主体大小", 55, 200)}
       ${row("turn", "Rotation", "转动", -180, 180)}
       <details id="arrange"><summary>${tr("Framing", "位置与构图")}${ic("right")}</summary>
         ${row("pan", "Horizontal", "水平位置", -50, 50)}
         ${row("tilt", "Vertical", "垂直位置", -50, 50)}
         ${row("roll", "Roll", "倾斜", -180, 180)}
+        <label id="backdrop-row" hidden>${tr("Photo backdrop", "原图入窗")}<input type="checkbox" id="backdrop" checked></label>
         <label id="tone-row">${tr("Tint monochrome", "黑白照片加暖调")}<input type="checkbox" id="tone"></label>
         <label id="direction">${tr("Front axis", "正面朝向")}<select id="axis"><option value="auto">Auto</option><option>X</option><option>Y</option><option>Z</option></select></label>
       </details>
@@ -4104,7 +4888,7 @@ body.pair #screen{cursor:none}
     <p>${tr("Use the eye button to step sideways. The broken perspective is intentional. The picture lines up at the measured eye. Set real dimensions before installing on a display.", "点眼睛按钮从侧面看。偏离设定视点时画面会错开，回到视点才拼合。上真屏前，先填入实测尺寸。")}</p>
     <h3>${tr("3   Make it physical", "3　打印或上屏")}</h3>
     <p>${tr("For paper, pause and export a PDF. Print at 100%, check the 50 mm rule and fold on the marks. For screens, split the PNG at the pixel shown in Export. For an animated master, choose Strip and export a 6-second strip. The city stays out of the player file.", "选折纸，暂停并导出 PDF。按 100% 打印，量一下 50 mm 标尺，再沿标记折叠。上双屏用 LED 条带，按导出时提示的像素分屏。要连续播放，在展开片源里导出 6 秒条带视频，文件不含建筑夜景。")}</p>
-    <div class="row"><a href="https://github.com/roamloop/creaseray" target="_blank" rel="noopener noreferrer">GitHub ${ic("arrow")}</a><span>CreaseRay 0.2</span></div>
+    <div class="row"><a href="https://github.com/roamloop/creaseray" target="_blank" rel="noopener noreferrer">GitHub ${ic("arrow")}</a><span>CreaseRay ${VERSION}</span></div>
   </div>
 </dialog>
 <dialog id="venue" aria-labelledby="rig-title">
@@ -4159,7 +4943,16 @@ body.pair #screen{cursor:none}
 
 
 <noscript>CreaseRay uses JavaScript for local rendering.</noscript>`;
-  return packHTML(layout, { spec, asset: encoded, phase, format, config }, opticalBench, sheet, viewer);
+  const offlineLayout = layout.replace("__CREASERAY_CSP__", offlineCSP);
+  const activeLayout = layout.replace("__CREASERAY_CSP__", onlineAI ? onlineCSP : offlineCSP);
+  return packHTML(
+    activeLayout,
+    { spec, asset: encoded, phase, format, config, onlineAI },
+    opticalBench,
+    sheet,
+    viewer,
+    offlineLayout,
+  );
 }
 
 function viewer(repack) {
@@ -4213,7 +5006,13 @@ function viewer(repack) {
   const sideOfLink = () => (["#left", "#right"].includes(location.hash) ? location.hash.slice(1) : "");
   let part = sideOfLink(),
     skew = 0;
-  const ranges = ["strength", "key", "depth", "zoom", "turn", "pan", "tilt", "roll"];
+  const ranges = ["strength", "key", "depth", "depthCut", "zoom", "turn", "pan", "tilt", "roll"];
+  let aiEnabled = !!seed.onlineAI,
+    aiLoader = null,
+    aiBusy = false,
+    aiNote = "",
+    aiRunSeq = 0,
+    userPickedMode = false;
   const photo = () => !!asset?.data,
     mesh = () => !!asset?.faces;
   const phase = () => (p === 1 ? 0 : p);
@@ -4893,7 +5692,9 @@ function viewer(repack) {
               ? tr("Warm grade", "暖色调")
               : tr("Landscape", "宽幅取景")
             : scene.matte?.hasAlpha
-              ? tr("Source alpha", "原图透明度")
+              ? asset.aiAlpha
+                ? tr("AI cutout", "AI 主体分离")
+                : tr("Source alpha", "原图透明度")
               : scene.matte?.stable
                 ? tr("Subject", "主体分离")
                 : tr("No clear edge. Try Portal.", "边缘不清，可试全景窗");
@@ -4909,7 +5710,25 @@ function viewer(repack) {
       $("axis").options[0].textContent = tr("Auto", "自动");
     }
     show("r-key", photo() && m === "pop" && !scene.matte?.hasAlpha);
-    show("refine", photo() && m === "pop" && !scene.matte?.hasAlpha);
+    show("refine", photo() && m === "pop" && !asset?.nativeAlpha);
+    show("r-depthCut", photo() && m === "pop" && !!asset?.neuralAlpha && !!asset?.depthMap);
+    show("backdrop-row", photo() && m === "pop" && !!asset?.neuralAlpha && !!asset?.backdrop);
+    $("backdrop").checked = opts.backdrop !== false;
+    show("ai-row", photo() && !!seed.onlineAI && !asset?.nativeAlpha);
+    show("ai-busy", photo() && aiBusy && !!aiNote);
+    if (aiBusy && aiNote) sub("ai-busy", aiNote);
+    if (photo() && seed.onlineAI) {
+      pressed("ai-toggle", aiEnabled);
+      sub(
+        "ai-status",
+        aiNote ||
+          (asset?.aiAlpha
+            ? tr("Local AI cutout + depth", "本地 AI 抠图与真深度已就绪")
+            : aiEnabled
+              ? tr("Local WebGPU/WASM AI", "本地浏览器 AI（图片不上传）")
+              : tr("Classic instant mode", "经典离线即时模式")),
+      );
+    }
     if (m === "pop" && scene.matte?.guided)
       sub(
         "advice",
@@ -5104,6 +5923,7 @@ function viewer(repack) {
   function selectMode(m) {
     if (!photo() || s.window) return;
     const prior = opts.mode;
+    userPickedMode = m !== "auto";
     opts.mode = m;
     if (m !== "fit" && scene.mode === "fit") playing = !reduced.matches;
     releaseEye();
@@ -5167,6 +5987,7 @@ function viewer(repack) {
   }
   function resetSample() {
     io++;
+    userPickedMode = false;
     samples = [];
     coarsen = 1;
     let next = C.rig(s);
@@ -5188,9 +6009,249 @@ function viewer(repack) {
       (at(0, "RIFF") && at(8, "WEBP"))
     );
   }
+  function makeBackdrop(img) {
+    const bw = Math.min(720, img.w),
+      bh = Math.max(1, Math.round((img.h * bw) / img.w));
+    const srcC = blit(surface(1, 1), { w: img.w, h: img.h, data: img.origData || img.data });
+    const c = surface(bw, bh),
+      ctx = c.getContext("2d", { willReadFrequently: true });
+    ctx.filter = "blur(9px) brightness(0.74) saturate(0.95)";
+    ctx.drawImage(srcC, -14, -14, bw + 28, bh + 28);
+    ctx.filter = "none";
+    return C.fromPixels(bw, bh, new Uint32Array(ctx.getImageData(0, 0, bw, bh).data.buffer));
+  }
+  function encodeGrayPNG(u8, w, h) {
+    const c = surface(w, h),
+      x = c.getContext("2d");
+    const id = x.createImageData(w, h),
+      d = id.data;
+    for (let i = 0, j = 0; i < u8.length; i++, j += 4) {
+      d[j] = d[j + 1] = d[j + 2] = u8[i];
+      d[j + 3] = 255;
+    }
+    x.putImageData(id, 0, 0);
+    return c.toDataURL("image/png");
+  }
+  async function decodeGrayPNG(url) {
+    const pic = new Image();
+    pic.src = url;
+    await pic.decode();
+    const w = pic.naturalWidth,
+      h = pic.naturalHeight;
+    const c = surface(w, h),
+      x = c.getContext("2d", { willReadFrequently: true });
+    x.drawImage(pic, 0, 0);
+    const raw = x.getImageData(0, 0, w, h).data;
+    const out = new Uint8Array(w * h);
+    for (let i = 0; i < out.length; i++) out[i] = raw[i * 4];
+    return { w, h, data: out };
+  }
+  function applyNeuralAsset(img, depthCutVal = opts.depthCut, strokes = opts.neuralStrokes) {
+    if (!img?.aiAlpha || !img.aiW || !img.aiH) return;
+    const cleaned = C.cleanNeuralMask(
+      img.aiAlpha,
+      img.aiW,
+      img.aiH,
+      img.depthMap || null,
+      depthCutVal,
+      strokes || null,
+      img.depthW || img.aiW,
+      img.depthH || img.aiH,
+    );
+    img.data = img.origData || img.data;
+    delete img.rgba;
+    img.neuralAlpha = { w: img.aiW, h: img.aiH, data: cleaned };
+  }
+  async function ensureAIEngine(onStatus) {
+    if (aiLoader) return aiLoader;
+    aiLoader = (async () => {
+      onStatus(tr("Loading local AI runtime…", "加载本地 AI 引擎…"));
+      const tf = await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1/+esm");
+      tf.env.allowLocalModels = false;
+      tf.env.useBrowserCache = true;
+      let device = "wasm";
+      try {
+        if (navigator.gpu && (await navigator.gpu.requestAdapter())) device = "webgpu";
+      } catch {}
+      const hosts = ["https://huggingface.co/"];
+      async function loadWithFallback(fn, labelText) {
+        let lastErr;
+        for (const host of hosts) {
+          tf.env.remoteHost = host;
+          try {
+            return await fn((p) => {
+              if (p?.status === "progress" && typeof p.progress === "number")
+                onStatus(labelText + " " + Math.round(p.progress) + "%");
+            });
+          } catch (err) {
+            lastErr = err;
+          }
+        }
+        throw lastErr;
+      }
+      const segProc = await loadWithFallback(
+        (cb) => tf.AutoProcessor.from_pretrained("onnx-community/ormbg-ONNX", { progress_callback: cb }),
+        tr("Downloading cutout model…", "缓存本地抠图模型…"),
+      );
+      let segModel;
+      // ormbg uses MaxPool(ceil_mode=1) which WebGPU EP does not yet support, and int8 uses ConvInteger.
+      // WASM with fp16 (88 MB, cached once in CacheStorage) runs cleanly across Chrome, Safari, and Firefox!
+      const segPlans = [
+        { dtype: "fp16", device: "wasm" },
+        { dtype: "fp32", device: "wasm" },
+      ];
+      let lastSegErr;
+      for (const plan of segPlans) {
+        try {
+          segModel = await loadWithFallback(
+            (cb) =>
+              tf.AutoModel.from_pretrained("onnx-community/ormbg-ONNX", {
+                ...plan,
+                progress_callback: cb,
+              }),
+            tr("Downloading cutout model…", "缓存本地抠图模型…"),
+          );
+          break;
+        } catch (err) {
+          lastSegErr = err;
+        }
+      }
+      if (!segModel) throw lastSegErr;
+      const depthPlans =
+        device === "webgpu"
+          ? [
+              { dtype: "q4f16", device: "webgpu" },
+              { dtype: "fp16", device: "webgpu" },
+              { dtype: "fp16", device: "wasm" },
+            ]
+          : [
+              { dtype: "fp16", device: "wasm" },
+              { dtype: "q4", device: "wasm" },
+            ];
+      let depthDevice = "wasm";
+      const depthPromise = (async () => {
+        for (const plan of depthPlans) {
+          try {
+            const p = await loadWithFallback(
+              (cb) =>
+                tf.pipeline("depth-estimation", "onnx-community/depth-anything-v2-small", {
+                  ...plan,
+                  progress_callback: cb,
+                }),
+              tr("Caching depth model…", "缓存本地真深度模型…"),
+            );
+            depthDevice = plan.device;
+            return p;
+          } catch {}
+        }
+        return null;
+      })();
+      return { tf, segProc, segModel, depthPromise, get device() { return depthDevice; } };
+    })().catch((err) => {
+      aiLoader = null;
+      throw err;
+    });
+    return aiLoader;
+  }
+  async function runLocalAI(img, mark) {
+    if (!seed.onlineAI || !aiEnabled || !img?.data || img.nativeAlpha || s.window) return;
+    const runId = ++aiRunSeq;
+    const alive = () => mark === io && runId === aiRunSeq && aiEnabled;
+    img.aiOff = false;
+    aiBusy = true;
+    const setStatus = (msg) => {
+      if (!alive()) return;
+      aiNote = msg;
+      labels();
+    };
+    try {
+      const t0 = performance.now();
+      const eng = await ensureAIEngine(setStatus);
+      if (!alive()) return;
+      const w = img.w,
+        h = img.h;
+      const srcU8 = new Uint8ClampedArray(img.origRaw.buffer, img.origRaw.byteOffset, w * h * 4);
+      const rawImg = new eng.tf.RawImage(srcU8, w, h, 4).rgb();
+
+      if (!img.aiAlpha) {
+        setStatus(tr("Separating subject locally…", "本机 AI 正在分离主体…"));
+        const { pixel_values } = await eng.segProc(rawImg);
+        const res = await eng.segModel({ pixel_values });
+        const outTensor = res.alphas || res.output || Object.values(res)[0];
+        const aScale = Math.min(1, 512 / Math.max(w, h));
+        const aw = Math.max(1, Math.round(w * aScale)),
+          ah = Math.max(1, Math.round(h * aScale));
+        const maskImg = await eng.tf.RawImage.fromTensor(outTensor[0].mul(255).to("uint8")).resize(aw, ah);
+        if (!alive()) return;
+        const alphaU8 = new Uint8Array(aw * ah);
+        const mStride = maskImg.channels || 1;
+        for (let i = 0; i < aw * ah; i++) alphaU8[i] = maskImg.data[i * mStride];
+        img.aiAlpha = alphaU8;
+        img.aiW = aw;
+        img.aiH = ah;
+      }
+
+      img.aiOff = false;
+      if (!img.backdrop) img.backdrop = makeBackdrop(img);
+      applyNeuralAsset(img, opts.depthCut, opts.neuralStrokes);
+      const heroReady = C.evalNeuralHero(img.neuralAlpha.data, img.aiW, img.aiH).heroReady;
+      img.aiHeroReady = heroReady;
+      if (!userPickedMode && (opts.mode === "auto" || opts.mode === "pop" || opts.mode === "portal")) {
+        opts.mode = heroReady ? "pop" : "portal";
+      }
+      opts.backdrop = true;
+      const dt = ((performance.now() - t0) / 1000).toFixed(1);
+      if (!img.depthMap) {
+        setStatus(
+          heroReady
+            ? tr("Local AI cutout ready · loading depth…", "本地 AI 破框就绪 · 加载真深度中…")
+            : tr("Scenic frame · loading depth…", "风景构图 · 加载真深度中…"),
+        );
+      }
+      rebuild();
+      thumbnail();
+
+      if (!img.depthMap) {
+        const depthPipe = await eng.depthPromise;
+        if (!depthPipe || !alive()) return;
+        const dOut = await depthPipe(rawImg);
+        const dScale = Math.min(1, 384 / Math.max(w, h));
+        const dw = Math.max(1, Math.round(w * dScale)),
+          dh = Math.max(1, Math.round(h * dScale));
+        const dImg = await dOut.depth.resize(dw, dh);
+        if (!alive()) return;
+        const depthU8 = new Uint8Array(dw * dh);
+        const dStride = dImg.channels || 1;
+        for (let i = 0; i < dw * dh; i++) depthU8[i] = dImg.data[i * dStride];
+        img.aiOff = false;
+        img.depthMap = depthU8;
+        img.depthW = dw;
+        img.depthH = dh;
+      }
+      if (!alive()) return;
+      aiBusy = false;
+      setStatus(tr("Local AI cutout + depth · " + eng.device.toUpperCase(), "本地 AI 破框与真深度已就绪"));
+      rebuild();
+    } catch (e) {
+      if (alive()) {
+        aiBusy = false;
+        aiNote = tr("Offline classic mode", "已回退本地经典模式");
+        if (!userPickedMode && opts.mode === "portal" && !asset?.aiAlpha) opts.mode = "auto";
+        rebuild();
+        labels();
+      }
+    } finally {
+      if (mark === io && runId === aiRunSeq) {
+        aiBusy = false;
+        labels();
+      }
+    }
+  }
   async function load(file) {
     if (!file || lock || part || document.querySelector("dialog[open]")) return;
     const mark = ++io;
+    userPickedMode = false;
+    aiNote = "";
     const obj = /\.obj$/i.test(file.name);
     try {
       if (!file.size || file.size > (obj ? 12 : 48) * 1048576)
@@ -5218,11 +6279,17 @@ function viewer(repack) {
               "这张图完全透明，请换一张有可见内容的图。",
             ),
           );
+        img.nativeAlpha = !!img.rgba;
+        img.origData = img.data.slice();
+        img.origRaw = new Uint8Array((img.rgba || img.data).buffer.slice(0));
       }
       if (mark !== io || lock || document.querySelector("dialog[open]")) return;
       const measure = C.rig(s);
       if (obj) delete measure.window;
       const fresh = C.settings();
+      const pendingAI = !obj && !img.nativeAlpha && seed.onlineAI && aiEnabled && !measure.window;
+      // Show a clean full-colour framed view while local AI downloads on first cold start
+      if (pendingAI) fresh.mode = "portal";
       samples = [];
       coarsen = 1;
       const next = C.studio(measure, img, detail(), fresh);
@@ -5236,6 +6303,7 @@ function viewer(repack) {
       if (mobile.matches) window.scrollTo({ top: 0, behavior: "instant" });
       $("controls").scrollTop = 0;
       t0 = 0;
+      if (pendingAI) runLocalAI(img, mark);
     } catch (e) {
       if (mark === io)
         toast(
@@ -5285,17 +6353,45 @@ function viewer(repack) {
         ctx.stroke();
       }
     }
+    let neuralMode = false;
     function redraw() {
       marks = strokes.flat();
-      const guide = marks.length ? { prior, marks } : null;
-      const matte = C.cutout(asset, opts.key, guide);
-      const a = matte.alpha;
+      let a,
+        stable = true;
+      if (neuralMode && asset?.aiAlpha) {
+        const cleaned = C.cleanNeuralMask(
+          asset.aiAlpha,
+          asset.aiW,
+          asset.aiH,
+          asset.depthMap || null,
+          opts.depthCut,
+          strokes,
+          asset.depthW || asset.aiW,
+          asset.depthH || asset.aiH,
+        );
+        a = new Float32Array(width * height);
+        let kept = 0;
+        for (let j = 0, i = 0; j < height; j++) {
+          const sy = Math.min(asset.aiH - 1, Math.floor(((j + 0.5) * asset.aiH) / height)) * asset.aiW;
+          for (let k = 0; k < width; k++, i++) {
+            const v = cleaned[sy + Math.min(asset.aiW - 1, Math.floor(((k + 0.5) * asset.aiW) / width))] / 255;
+            a[i] = v;
+            if (v > 0.35) kept++;
+          }
+        }
+        stable = kept > width * height * 0.005;
+      } else {
+        const guide = marks.length ? { prior, marks } : null;
+        const matte = C.cutout(asset, opts.key, guide);
+        a = matte.alpha;
+        stable = matte.stable;
+      }
       base = ctx.createImageData(width, height);
       for (let j = 0, i = 0; j < height; j++)
         for (let k = 0; k < width; k++, i++) {
           const x = Math.floor(((k + 0.5) * asset.w) / width),
             y = Math.floor(((j + 0.5) * asset.h) / height);
-          const p = asset.data[x + asset.w * y],
+          const p = (asset.origData || asset.data)[x + asset.w * y],
             mix = 0.25 + 0.75 * a[i];
           const inside = a[i] > 0.4;
           const cut =
@@ -5311,15 +6407,20 @@ function viewer(repack) {
         }
       overlay([]);
       $("undo-cut").disabled = !strokes.length;
-      $("save-cut").disabled = marks.length > 0 && !matte.stable;
+      $("save-cut").disabled = marks.length > 0 && !stable;
       sub(
         "cut-advice",
-        !$("save-cut").disabled
+        neuralMode
           ? tr(
-              "Mark a little of what to keep or remove. The edge follows the colors.",
-              "轻点或划过要保留或移除的颜色，轮廓会跟着调整。",
+              "Paint Keep to recover details or Remove to erase attached bystanders/edges.",
+              "用「保留」补回细节，用「移除」直接擦掉身后多余路人或边缘。",
             )
-          : tr("Mark the object and some background.", "请各标一点主体和背景。"),
+          : !$("save-cut").disabled
+            ? tr(
+                "Mark a little of what to keep or remove. The edge follows the colors.",
+                "轻点或划过要保留或移除的颜色，轮廓会跟着调整。",
+              )
+            : tr("Mark the object and some background.", "请各标一点主体和背景。"),
       );
     }
     function select(a) {
@@ -5329,20 +6430,38 @@ function viewer(repack) {
       if (base) overlay([]);
     }
     $("refine").onclick = () => {
-      const matte = scene.matte;
-      if (!matte || matte.hasAlpha) return;
-      width = pad.width = matte.w;
-      height = pad.height = matte.h;
-      strokes = opts.guides?.strokes?.slice() || [];
-      prior = opts.guides?.prior ?? (matte.closed ? "outline" : !matte.guided && matte.good);
+      if (!photo() || asset?.nativeAlpha) return;
+      neuralMode = !!(asset?.aiAlpha && asset?.neuralAlpha);
+      if (neuralMode) {
+        width = pad.width = asset.aiW;
+        height = pad.height = asset.aiH;
+        strokes = opts.neuralStrokes?.slice() || [];
+        prior = null;
+      } else {
+        const matte = scene.matte;
+        if (!matte || matte.hasAlpha) return;
+        width = pad.width = matte.w;
+        height = pad.height = matte.h;
+        strokes = opts.guides?.strokes?.slice() || [];
+        prior = opts.guides?.prior ?? (matte.closed ? "outline" : !matte.guided && matte.good);
+      }
       line = null;
       base = null;
       cursor = null;
-      select(1);
+      select(neuralMode ? -1 : 1);
       redraw();
       dialog.showModal();
     };
     $("save-cut").onclick = () => {
+      if (neuralMode && asset?.aiAlpha) {
+        if (strokes.length) opts.neuralStrokes = strokes.slice();
+        else delete opts.neuralStrokes;
+        opts.mode = "pop";
+        applyNeuralAsset(asset, opts.depthCut, opts.neuralStrokes);
+        rebuild();
+        dialog.close();
+        return;
+      }
       const before = opts.guides,
         beforeMode = opts.mode;
       if (strokes.length) {
@@ -5563,9 +6682,15 @@ function viewer(repack) {
     $("sample").onclick = resetSample;
     $("reset").onclick = () => {
       releaseEye();
+      userPickedMode = false;
       p = 0.2;
       fold = 1;
       opts = C.settings();
+      if (asset?.aiAlpha && !asset.aiOff && (aiEnabled || !seed.onlineAI)) {
+        applyNeuralAsset(asset, 0, null);
+        opts.mode = asset.aiHeroReady === false ? "portal" : "pop";
+        opts.backdrop = true;
+      }
       playing = !reduced.matches;
       rebuild();
       thumbnail();
@@ -5583,6 +6708,44 @@ function viewer(repack) {
       labels();
       invalid = true;
     };
+    $("backdrop").onchange = () => {
+      opts.backdrop = $("backdrop").checked;
+      rebuild();
+    };
+    $("ai-toggle").onclick = () => {
+      if (!photo() || !seed.onlineAI || asset.nativeAlpha) return;
+      aiEnabled = !aiEnabled;
+      if (!aiEnabled) {
+        aiRunSeq++;
+        asset.aiOff = true;
+        aiBusy = false;
+        asset.data = (asset.origData || asset.data).slice();
+        delete asset.rgba;
+        delete asset.neuralAlpha;
+        if (opts.mode === "auto") opts.mode = "pop";
+        aiNote = tr("Classic instant mode", "经典离线即时模式");
+        rebuild();
+        thumbnail();
+      } else if (asset.aiAlpha && asset.depthMap) {
+        asset.aiOff = false;
+        applyNeuralAsset(asset, opts.depthCut, opts.neuralStrokes);
+        if (!userPickedMode) opts.mode = asset.aiHeroReady === false ? "portal" : "pop";
+        aiNote = tr("Local AI cutout + depth", "本地 AI 破框与真深度已就绪");
+        rebuild();
+        thumbnail();
+      } else {
+        asset.aiOff = false;
+        if (asset.aiAlpha) {
+          applyNeuralAsset(asset, opts.depthCut, opts.neuralStrokes);
+          if (!userPickedMode) opts.mode = asset.aiHeroReady === false ? "portal" : "pop";
+          aiNote = tr("Resuming local depth…", "继续加载本机真深度…");
+          rebuild();
+          thumbnail();
+        }
+        runLocalAI(asset, io);
+      }
+      labels();
+    };
     $("axis").onchange = () => {
       opts.axis = $("axis").value.toLowerCase();
       rebuild();
@@ -5597,19 +6760,27 @@ function viewer(repack) {
           opts.mode = "pop";
           clearTimeout(best);
           best = setTimeout(() => rebuild(), 60);
+        } else if (k === "depthCut" && asset?.aiAlpha) {
+          applyNeuralAsset(asset, opts.depthCut, opts.neuralStrokes);
+          clearTimeout(best);
+          best = setTimeout(() => rebuild(), 150);
         }
         refreshSliders();
         invalid = true;
       };
       $(k).onchange = () => {
-        if (k === "key") {
+        if (k === "key" || k === "depthCut") {
           clearTimeout(best);
+          if (k === "depthCut" && asset?.aiAlpha)
+            applyNeuralAsset(asset, opts.depthCut, opts.neuralStrokes);
           rebuild();
         }
       };
       $(k).ondblclick = () => {
         opts[k] = C.settings()[k];
-        if (k === "key") rebuild();
+        if (k === "depthCut" && asset?.aiAlpha)
+          applyNeuralAsset(asset, opts.depthCut, opts.neuralStrokes);
+        if (k === "key" || k === "depthCut") rebuild();
         invalid = true;
         refreshSliders();
       };
@@ -5898,11 +7069,23 @@ function viewer(repack) {
       if (key === "standalone") {
         let share = asset;
         if (photo()) {
-          const source = { w: asset.w, h: asset.h, data: asset.rgba || asset.data };
+          const source = {
+            w: asset.w,
+            h: asset.h,
+            data: asset.nativeAlpha ? asset.rgba : asset.origData || asset.data,
+          };
           const src = blit(surface(1, 1), source).toDataURL("image/png");
           if (!src.startsWith("data:image/png;"))
             throw Error(tr("The image is too large to embed.", "图片过大，无法嵌入网页。"));
           share = { src };
+          const aiActive = !!(asset.neuralAlpha && !asset.aiOff && (aiEnabled || !seed.onlineAI));
+          if (aiActive && asset.aiAlpha && asset.aiW && asset.aiH) {
+            share.aiAlphaSrc = encodeGrayPNG(asset.aiAlpha, asset.aiW, asset.aiH);
+            share.aiHeroReady = asset.aiHeroReady !== false;
+          }
+          if ((aiActive || (!asset.aiOff && aiEnabled && scene.mode === "portal")) && asset.depthMap && asset.depthW && asset.depthH) {
+            share.depthSrc = encodeGrayPNG(asset.depthMap, asset.depthW, asset.depthH);
+          }
         }
         const conf = {
           ...opts,
@@ -5915,7 +7098,7 @@ function viewer(repack) {
           inspect,
           lang: zh ? "zh" : "en",
         };
-        const html = repack({ spec: s, asset: share, phase: phase(), format, config: conf });
+        const html = repack({ spec: s, asset: share, phase: phase(), format, config: conf, onlineAI: false });
         checkedDownload(new Blob([html], { type: "text/html;charset=utf-8" }), "creaseray.html");
       } else if (key === "preset") {
         checkedDownload(
@@ -6351,6 +7534,29 @@ function viewer(repack) {
     responsive();
     translate();
     const img = seed.asset?.src ? await raster(seed.asset.src) : seed.asset || null;
+    if (img && img.data) {
+      img.nativeAlpha = !!img.rgba;
+      img.origData = img.data.slice();
+      if (seed.asset?.aiAlphaSrc) {
+        const a = await decodeGrayPNG(seed.asset.aiAlphaSrc);
+        img.aiAlpha = a.data;
+        img.aiW = a.w;
+        img.aiH = a.h;
+        img.aiHeroReady = seed.asset.aiHeroReady !== false;
+        img.backdrop = makeBackdrop(img);
+      } else if (seed.asset?.backdropSrc) {
+        img.backdrop = await raster(seed.asset.backdropSrc);
+      }
+      if (seed.asset?.depthSrc) {
+        const d = await decodeGrayPNG(seed.asset.depthSrc);
+        img.depthMap = d.data;
+        img.depthW = d.w;
+        img.depthH = d.h;
+      }
+      if (img.aiAlpha) {
+        applyNeuralAsset(img, opts.depthCut, opts.neuralStrokes);
+      }
+    }
     seed.asset = null;
     const w = detail();
     change(C.studio(s, img, w, opts), img, "", s);

@@ -8,10 +8,10 @@ Drag in a photo. Watch it reach past the edge of a corner screen. Print the same
 
 ## Start with your own image
 
-Drop a JPG, PNG, WebP or plain OBJ into the browser. Drag across the preview to move the light and relief. Pause to frame a still. The image stays on your device.
+Drop any JPG, PNG, WebP or plain OBJ into the browser. Drag across the preview to move the light and relief. Pause to frame a still. Every pixel stays on your device.
 
-- **Pop-out** lifts the subject over the rim. Try a cutout or a product against a simple background. If a paw or label disappears, open **Refine**, mark a little of what to keep and what to remove, then apply.
-- **Portal** fills the corner with a landscape. Move the crop under **Framing**. A light touch on the parallax slider helps with straight buildings and text.
+- **Pop-out** lifts the foreground subject past the top and bottom rails while keeping a soft blurred backdrop of the scene inside the recessed corner window. On the online studio, an optional local browser engine (Apache-2.0 `ormbg-ONNX` + `Depth-Anything-V2-Small`, cached once in your browser) separates products, pets and portraits against busy backgrounds and adds a **Foreground slice** slider — or switch to **Classic** instant mode and use **Refine** offline.
+- **Portal** fills the corner with a landscape or streetscape driven by real monocular depth relief. Move the crop under **Framing**. A light touch on the parallax slider helps with straight buildings and text.
 - **Fit** preserves the whole rectangle on the measured image plane. Choose this for artwork with type that must line up exactly.
 
 The first two modes estimate depth from the picture. They cannot reveal a hidden side. To turn a solid object, drop in a mesh such as [this flag from bob](https://github.com/Bndrwe/bob/blob/689603988d84789473f795b675bbe93106859ee0/tools/gpu/scenes/flag.obj). Change its front axis, angle and finish.
