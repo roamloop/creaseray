@@ -1,0 +1,55 @@
+{
+  "name": "creaseray",
+  "version": "1.0.0",
+  "private": true,
+  "bin": {
+    "creaseray": "./creaseray.mjs"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "A local, WebGL2 corner billboard studio for photographs, reels and folded prints.",
+  "scripts": {
+    "bundle:mcp": "python3 scripts/mcpb.py",
+    "test:mcp": "npm run bundle:mcp && node scripts/check-mcp.mjs",
+    "test:parity": "node scripts/check-parity.mjs && node scripts/check-rehearsal.mjs",
+    "test:stage2": "node scripts/check-portraits.mjs && node scripts/verify-media.mjs && node scripts/playback.mjs --portraits --single && node scripts/check-plates.mjs && node scripts/check-return.mjs",
+    "test:reference": "node scripts/compare-reference.mjs",
+    "audit:terms": "node scripts/check-hygiene.mjs",
+    "audit:dist": "node scripts/check-distribution.mjs",
+    "test:pages": "npm run build:pages && node scripts/check-pages.mjs",
+    "test:hub": "npm run build:pages && node scripts/check-pages.mjs --live",
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "build:pages": "vite build --mode pages",
+    "preview:pages": "node scripts/serve.mjs --pages",
+    "preview": "node scripts/serve.mjs",
+    "test": "node --test test.mjs tests/*.test.mjs",
+    "cards": "node scripts/cards.mjs",
+    "proof": "npm run cards && npm run build && node scripts/proof.mjs && npm run verify",
+    "verify": "node scripts/verify.mjs && node scripts/playback.mjs && node scripts/playback.mjs --single",
+    "smoke": "node scripts/smoke.mjs",
+    "check": "npm run format:check && npm test && npm run test:reference && npm run test:mcp && npm run proof && npm run smoke && npm run test:parity && npm run test:stage2 && npm run test:pages && npm run audit:dist",
+    "review": "node scripts/serve.mjs --proof",
+    "format:check": "prettier --check index.html package.json vite.config.js src/*.js src/style.css scripts/*.mjs tests/*.mjs",
+    "models": "node scripts/models.mjs",
+    "prebuild": "npm run models",
+    "predev": "npm run models",
+    "art": "node scripts/goldfish.mjs && node scripts/objects.mjs",
+    "start": "node scripts/serve.mjs"
+  },
+  "dependencies": {
+    "gifenc": "1.0.3",
+    "mediabunny": "1.66.8",
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "@huggingface/transformers": "3.8.1",
+    "playwright-core": "1.66.1",
+    "prettier": "3.8.1",
+    "sharp": "0.34.5",
+    "vite": "8.4.6"
+  }
+}

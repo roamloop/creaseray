@@ -1,0 +1,12 @@
+node_modules/
+.DS_Store
+.vite/
+*.log
+public/models/
+dist/
+dist-pages/
+tests/fixtures/*.jpg
+proof/desktop-real-camera-1440.png
+proof/desktop-real-bridge-1440.png
+proof/portrait-*-9x16.mp4
+release/

@@ -7,13 +7,12 @@
     "url": "https://github.com/roamloop/creaseray",
     "source": "github"
   },
-  "websiteUrl": "https://roamloop.github.io/creaseray/",
-  "version": "0.3.0",
+  "version": "1.0.0",
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/roamloop/creaseray/releases/download/v0.3.0/creaseray-0.3.0.mcpb",
-      "fileSha256": "545cf2cbfcede7a086452b9b862a757109dd4f4e1e9a0700ed6eaba22cd4bc86",
+      "identifier": "https://github.com/roamloop/creaseray/releases/download/v1.0.0/creaseray-1.0.0.mcpb",
+      "fileSha256": "844e89a892cc7ebfe192f9c3a43a40dc8008341270453083a474cb673e78a2be",
       "transport": {
         "type": "stdio"
       }

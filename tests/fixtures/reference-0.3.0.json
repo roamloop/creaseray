@@ -1,0 +1,117 @@
+{
+  "baseline": "0.3.0",
+  "sourceSha256": "dc221b18bd302e2ac5899f9dadb4a1eddf574f8abc610e69b8fa3b659917627d",
+  "unchangedTestsSha256": "ad53a90618393b5467a42b4aa974ba1274fe9fe5f1f776df1a6fd1b039f40e1f",
+  "exports": [
+    "C",
+    "bundle",
+    "decodePNG",
+    "dispatch",
+    "documentHTML",
+    "encodePNG",
+    "printSheet",
+    "renderTool",
+    "strictRig"
+  ],
+  "cases": [
+    {
+      "name": "paper",
+      "format": "a4",
+      "identical": {
+        "strip.png": "8826504bdc63a7ca1495083501c53bb71c1c5793906e77b017f585d40d6e98eb",
+        "fold.pdf": "78a50080e85d5e2b49253210dd1b7aae9cf07d635a3f8736ca8cbd324a5f0326",
+        "rig.json": "f2427990d8e8e91707d55cd0b338e8c2e955725d7ec8cb5af376c947734ec22e"
+      }
+    },
+    {
+      "name": "paper-letter",
+      "format": "letter",
+      "identical": {
+        "strip.png": "8826504bdc63a7ca1495083501c53bb71c1c5793906e77b017f585d40d6e98eb",
+        "fold.pdf": "233c6e1198733f5e5202fab59cb89357a992392e2e676e5829b53363b7803cf1",
+        "rig.json": "f2427990d8e8e91707d55cd0b338e8c2e955725d7ec8cb5af376c947734ec22e"
+      }
+    },
+    {
+      "name": "wall",
+      "format": "a4",
+      "identical": {
+        "strip.png": "bc27a44dc2b962ce2abbd8583b04a18d83ff7afdfd571e210da2ac6b23499d0f",
+        "fold.pdf": "ce44565c05b91acbd1cd4b678b64a94b39f043408057667cb7e9bd7174d33ebf",
+        "rig.json": "e1beb30ab53a4728c5153ba67092d9c6c92235c92bd57432825998b3f90ba692"
+      }
+    },
+    {
+      "name": "image-auto",
+      "format": "a4",
+      "identical": {
+        "strip.png": "99b44c63c9992ea61d6b62f90c0ef967a9ccfcf930cb84c17fe6df76dae2bacd",
+        "fold.pdf": "15c0fa959fc3075cec0e101e1cba955e273e673a018e6fd230eff679cb845125",
+        "rig.json": "230c989f7010568d43353a53fa08dd61897ee5a84ee12ac0054e55e6b4a9b8b5"
+      }
+    },
+    {
+      "name": "image-pop",
+      "format": "a4",
+      "identical": {
+        "strip.png": "16e788a1c9ce00011c94b682a12db4ea782c7139d3308f0992c5508156ad9cc7",
+        "fold.pdf": "ccb8062fa9231114a00b702b55a8abcc0432dc0871eaf1dc26e068ac17ae20f3",
+        "rig.json": "230c989f7010568d43353a53fa08dd61897ee5a84ee12ac0054e55e6b4a9b8b5"
+      }
+    },
+    {
+      "name": "image-portal",
+      "format": "a4",
+      "identical": {
+        "strip.png": "6eb487f73c7e24ccc0ac6c79804e4ea1934e3cb92be81c064d041d0413cd3680",
+        "fold.pdf": "879654850994f5308bddb2009fb20f8d217e85e567a1f051ba1ec7331a4b3645",
+        "rig.json": "230c989f7010568d43353a53fa08dd61897ee5a84ee12ac0054e55e6b4a9b8b5"
+      }
+    },
+    {
+      "name": "image-fit",
+      "format": "a4",
+      "identical": {
+        "strip.png": "e35d7abd682ebddc61ec9c813d20486d1531b67d7dc20e8782cd8f490c9c5fb4",
+        "fold.pdf": "bd82fdf52630a32ffc9536a2df22db49330d6d7c7c8379fa8d62f4c1086d635e",
+        "rig.json": "230c989f7010568d43353a53fa08dd61897ee5a84ee12ac0054e55e6b4a9b8b5"
+      }
+    },
+    {
+      "name": "plane",
+      "format": "letter",
+      "identical": {
+        "strip.png": "cea39b4d12b142093c791aeaa145653963c0957522bd73a29c68d9fa04a394da",
+        "fold.pdf": "840c6b2560ad4b1e017a67a73dbdcdd9c8f90b1d9787c1276e7be9223506d8df",
+        "rig.json": "4efebf53958af2f42a175ca4668fdeeadc011ecb7bb7b5429805c9486af585f2"
+      }
+    },
+    {
+      "name": "obj-jade",
+      "format": "a4",
+      "identical": {
+        "strip.png": "7e344ad6c3ac23e2af2f0bd49f32e9e73b0432176d04fc72f9d4b925affdbabe",
+        "fold.pdf": "8a99ded9ff3b5a24c6e7f677f592766a50f4c67729e2559c37d219b54997f8c9",
+        "rig.json": "230c989f7010568d43353a53fa08dd61897ee5a84ee12ac0054e55e6b4a9b8b5"
+      }
+    },
+    {
+      "name": "obj-titanium",
+      "format": "a4",
+      "identical": {
+        "strip.png": "605e1654aa6f0f195e966619b1b4a003adb6a3699032f6d5c4e4be62a2987a3e",
+        "fold.pdf": "609a47882ebb19c13c988c34b1b0562de2f4cf31564784c57fbf69fcecfeb764",
+        "rig.json": "230c989f7010568d43353a53fa08dd61897ee5a84ee12ac0054e55e6b4a9b8b5"
+      }
+    },
+    {
+      "name": "obj-gold",
+      "format": "a4",
+      "identical": {
+        "strip.png": "84a09e64729ccd398a25381b3de8a94e919cc1e981797f6d1dc7cea402ff0346",
+        "fold.pdf": "ea05afad1089499c2dd7137151e0ccf41fb19576fdcbb5855a44b916f3b48433",
+        "rig.json": "230c989f7010568d43353a53fa08dd61897ee5a84ee12ac0054e55e6b4a9b8b5"
+      }
+    }
+  ]
+}

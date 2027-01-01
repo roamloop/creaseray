@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // CreaseRay • SPDX-License-Identifier: Apache-2.0
+// Adapted for the CreaseRay 1.0.0 studio and local stdio bundle.
 // One geometry kernel runs in Node and in the exported HTML. All distances are millimetres.
 import {
   readdirSync,
@@ -22,7 +23,7 @@ import { spawn } from "node:child_process";
 import { networkInterfaces } from "node:os";
 import { createInterface } from "node:readline";
 
-const VERSION = "0.3.0";
+const VERSION = "1.0.0";
 
 // Coordinates: the hinge is vertical at the origin, +x right, +y up, +z toward the viewer.
 // "bend" is the signed turn from flat. Positive brings both outer edges toward you.
@@ -4425,6 +4426,50 @@ function packHTML(layout, state, lensEngine, pdfEngine, app, exportLayout = layo
     "</body></html>"
   );
 }
+// Included only for callers explicitly requesting an online-capable
+// standalone preview. The two Vite builds use the studio worker instead.
+function remoteAnalysis() {
+  self.onmessage = async ({ data: { data, width, height } }) => {
+    try {
+      const tf = await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js");
+      tf.env.allowLocalModels = false;
+      tf.env.allowRemoteModels = true;
+      tf.env.backends.onnx.wasm.numThreads = 1;
+      tf.env.backends.onnx.logLevel = "error";
+      const session_options = { logSeverityLevel: 3 };
+      const img = new tf.RawImage(data, width, height, 4).rgb();
+      const progress_callback = (e) => {
+        if (e.status === "progress" && e.progress > 0)
+          self.postMessage({ progress: Math.round(e.progress) + "%" });
+      };
+      const matte = "onnx-community/ormbg-ONNX";
+      const options = { revision: "034e2d884afbab897e10e78fc5bb566b29533fd6", progress_callback, session_options };
+      const proc = await tf.AutoProcessor.from_pretrained(matte, options);
+      const model = await tf.AutoModel.from_pretrained(matte, { ...options, device: "wasm", dtype: "fp16" });
+      const { pixel_values } = await proc(img);
+      const output = await model({ pixel_values });
+      const alpha = output.alphas || output.output || Object.values(output)[0];
+      const mask = (await tf.RawImage.fromTensor(alpha[0].mul(255).to("uint8")).resize(width, height)).data;
+      let depth;
+      for (const device of ["webgpu", "wasm"]) {
+        try {
+          if (device === "webgpu" && !(await navigator.gpu?.requestAdapter())?.features.has("shader-f16")) continue;
+          const pipeline = await tf.pipeline("depth-estimation", "onnx-community/depth-anything-v2-small", {
+            revision: "4472b7362082ad9968fee890ca0f1e5aca36b93d", device,
+            dtype: device === "webgpu" ? "q4f16" : "q8", progress_callback, session_options,
+          });
+          const axis = n => Math.max(14, Math.round(n * 37 / Math.max(width, height)) * 14);
+          pipeline.processor.image_processor.size = {width:axis(width), height:axis(height)};
+          pipeline.processor.image_processor.config.keep_aspect_ratio = false;
+          depth = (await pipeline(img)).depth.data;
+          break;
+        } catch {}
+      }
+      self.postMessage({ width, height, mask, depth });
+    } catch { self.postMessage({ failed: true }); }
+  };
+}
+
 function documentHTML(spec, asset, phase = 0.2, format = "a4", config = {}, runtime = {}) {
   let encoded = asset;
   if (asset?.data)
@@ -4502,7 +4547,7 @@ function documentHTML(spec, asset, phase = 0.2, format = "a4", config = {}, runt
     key +
     '"></label>';
   const nav = `<nav aria-label="Views">${toggle("led", "corner", "Corner", "转角巨幕")}${toggle("paper", "paper", "Paper", "折纸")}${toggle("strip", "strip", "Strip", "展开片源")}</nav>`;
-  const logo = `<svg viewBox="0 0 44 40" aria-hidden="true"><path fill="#64e8d5" d="M0 7 18 11 22 35Z"/><path fill="#c3fff0" d="M0 7 22 15 22 24Z"/><path fill="#90f5dd" d="m22 15 22-11-22 31Z"/><path fill="#35a8b3" d="M22 24 44 4 32 26 22 35Z"/><path fill="#147588" d="M9 23 0 7 22 35Z"/></svg>`;
+  const logo = `<svg viewBox="0 0 36 36" aria-hidden="true" fill="none"><path d="M2 9.7 17 2v23.1L2 33Z" fill="#e2ff8b"/><path d="m19 2 15 7.7v7.15L19 9.4Z" fill="#f1ffce"/><path d="m19 12.6 15 7.65V33L19 25.1Z" fill="#acdc55"/></svg>`;
   const layout = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -4513,9 +4558,9 @@ function documentHTML(spec, asset, phase = 0.2, format = "a4", config = {}, runt
 <title>CreaseRay · Corner studio</title>
 <link rel="icon" href="data:image/svg+xml,${encodeURIComponent(logo.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" '))}">
 <style>
-:root{color-scheme:dark;--ink:#f3f6f8;--quiet:#a0ABB9;--paper:#101419;--rim:#283039;--well:#1b222b;--aqua:#80f0d9;--bar:76px;--w:clamp(334px,25.7vw,398px);--pad:clamp(22px,2.02vw,32px);--type:17px}
+:root{color-scheme:dark;--ink:#f3f6f8;--quiet:#a0ABB9;--paper:#101419;--rim:#283039;--well:#1b222b;--aqua:#dcfc89;--bar:76px;--w:clamp(334px,25.7vw,398px);--pad:clamp(22px,2.02vw,32px);--type:17px}
 *{box-sizing:border-box}
-body,button,input,select{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",Arial,sans-serif;font-size:var(--type);font-weight:475;color:var(--ink);line-height:1.35;-webkit-font-smoothing:antialiased}
+body,button,input,select{font-family:system-ui,sans-serif;font-size:var(--type);font-weight:475;color:var(--ink);line-height:1.35;-webkit-font-smoothing:antialiased}
 body{margin:0;background:#090d12}
 body,header,#player,#stage{min-width:0}
 [hidden],.hidden{display:none!important}
@@ -4535,7 +4580,10 @@ header,.row,.auto,#ai-row,#backdrop-row,#direction{justify-content:space-between
 #backdrop-row{margin:10px 0 4px;font-size:15px;color:#c9d3dc}
 header{height:var(--bar);padding:0 var(--pad);background:#0e1217;border-bottom:1px solid var(--rim);position:relative;z-index:1}
 .brand{font-weight:695;font-size:25px;letter-spacing:-1px;gap:11px}
-.brand svg{width:39px;height:39px}
+.brand svg{width:33px;height:33px}
+#return-studio{font-size:16px;color:var(--aqua);padding-inline:8px;gap:8px}
+#return-studio:not([hidden]){display:flex;align-items:center}
+#return-studio svg{width:19px}
 #tabs{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)}
 nav{background:#080b0f;border-radius:12px;padding:4px;border:1px solid #242b33}
 nav button,.segments button{color:#a4aeba;font-size:16px;white-space:nowrap;min-height:38px}
@@ -4601,7 +4649,18 @@ h1{font-size:20px}
 #advice{text-align:right;margin-left:auto}
 #refine{font-size:15px;color:var(--aqua);padding:0 3px;min-height:36px}
 #tone-row{min-height:40px;gap:16px;justify-content:space-between;font-size:16px}
+#leave{width:min(416px,94vw)}
+#leave h2{font-size:20px;letter-spacing:-.02em}
+#leave p{font-size:15px;line-height:1.5;color:#b0bac8;margin:10px 0 17px}
+#leave button{height:43px;font-size:15px;min-width:0}
+#leave .primary{width:100%;padding-inline:10px}
+#leave .row{gap:9px;margin-top:9px}
+#leave .row button{flex:1;background:#202731}
+#leave .row button:hover{background:#2a333f}
+#leave #discard{color:#ffb8a6}
 #refine-dialog{width:min(680px,96vw)}
+body.refining{background:transparent}
+body.refining>header,body.refining>main{visibility:hidden}
 #refine-dialog .segments{margin-top:0;flex:1;max-width:265px}
 #refine-dialog .row{gap:8px;flex-wrap:wrap}
 #refine-dialog button:not(.close){padding-inline:13px}
@@ -4753,7 +4812,8 @@ body.pair #screen{cursor:none}
 </style></head>
 <body>
 <header>
-  <div class="brand">${logo}CreaseRay</div>
+  <div class="brand" id="wordmark">${logo}CreaseRay</div>
+  <button type="button" hidden id="return-studio">${svg("M20 12H5m6-6-6 6 6 6")}${tr("Studio", "工作台")}</button>
   <div id="tabs">${nav}</div>
   <div class="tools">${tip("help", "How to use", "使用说明", "help")}
   <button type="button" id="language">中</button>
@@ -4793,7 +4853,7 @@ body.pair #screen{cursor:none}
       <div id="photo-modes" hidden>
         <div class="segments">${toggle("pop", "", "Pop-out", "破框")}${toggle("portal", "", "Portal", "全景窗")}${toggle("fit", "", "Fit", "原图")}</div>
         <div class="auto">${toggle("auto", "", "Auto", "自动选择")}<span id="advice"></span>${toggle("refine", "", "Refine", "修边")}</div>
-        <div id="ai-row" hidden><span id="ai-status"></span><button type="button" id="ai-toggle" aria-pressed="true">${tr("Local AI", "本地 AI")}</button></div>
+        <div id="ai-row" hidden><span id="ai-status"></span><button type="button" id="ai-toggle" aria-pressed="true">${tr("Cutout", "抠图")}</button></div>
       </div>
       <div id="materials" hidden>
         <div class="segments">${toggle("gold", "", "Brass", "黄铜")}${toggle("jade", "", "Jade", "青玉")}${toggle("titanium", "", "Titanium", "钛银")}</div>
@@ -4821,6 +4881,15 @@ body.pair #screen{cursor:none}
 </main>
 <p role="status" id="toast" hidden></p>
 
+<dialog id="leave" aria-labelledby="leave-title" aria-describedby="leave-note">
+  <h2 id="leave-title">${tr("Save screen edits?", "保存屏幕修改？")}</h2>
+  <p id="leave-note">${tr("The Studio rig stays separate. Save an interactive page to reopen these measurements and mask edits.", "工作台的屏幕参数独立保存。下载交互网页，即可再次打开实测参数和修边记录。")}</p>
+  <button type="button" id="save-return" class="primary">${tr("Save interactive page", "保存交互网页")}</button>
+  <div class="row">
+    <button type="button" id="stay" autofocus>${tr("Stay", "继续编辑")}</button>
+    <button type="button" id="discard">${tr("Discard", "放弃修改")}</button>
+  </div>
+</dialog>
 <dialog id="refine-dialog" aria-labelledby="cut-label">
   <div class="row"><h2 id="cut-label">${tr("Refine cutout", "调整主体轮廓")}</h2>${closer()}</div>
   <canvas id="refine-image" tabindex="0" aria-labelledby="cut-label" aria-describedby="cut-advice"></canvas>
@@ -4888,7 +4957,7 @@ body.pair #screen{cursor:none}
     <p>${tr("Use the eye button to step sideways. The broken perspective is intentional. The picture lines up at the measured eye. Set real dimensions before installing on a display.", "点眼睛按钮从侧面看。偏离设定视点时画面会错开，回到视点才拼合。上真屏前，先填入实测尺寸。")}</p>
     <h3>${tr("3   Make it physical", "3　打印或上屏")}</h3>
     <p>${tr("For paper, pause and export a PDF. Print at 100%, check the 50 mm rule and fold on the marks. For screens, split the PNG at the pixel shown in Export. For an animated master, choose Strip and export a 6-second strip. The city stays out of the player file.", "选折纸，暂停并导出 PDF。按 100% 打印，量一下 50 mm 标尺，再沿标记折叠。上双屏用 LED 条带，按导出时提示的像素分屏。要连续播放，在展开片源里导出 6 秒条带视频，文件不含建筑夜景。")}</p>
-    <div class="row"><a href="https://github.com/roamloop/creaseray" target="_blank" rel="noopener noreferrer">GitHub ${ic("arrow")}</a><span>CreaseRay ${VERSION}</span></div>
+    <div class="row"><span>Apache-2.0</span><span>CreaseRay ${VERSION}</span></div>
   </div>
 </dialog>
 <dialog id="venue" aria-labelledby="rig-title">
@@ -4944,10 +5013,11 @@ body.pair #screen{cursor:none}
 
 <noscript>CreaseRay uses JavaScript for local rendering.</noscript>`;
   const offlineLayout = layout.replace("__CREASERAY_CSP__", offlineCSP);
-  const activeLayout = layout.replace("__CREASERAY_CSP__", onlineAI ? onlineCSP : offlineCSP);
+  const activeLayout = layout.replace("__CREASERAY_CSP__", onlineAI ? onlineCSP : offlineCSP) +
+    (onlineAI ? '<script type="text/plain" id="remote-analysis">(' + remoteAnalysis.toString() + ')()</script>' : '');
   return packHTML(
     activeLayout,
-    { spec, asset: encoded, phase, format, config, onlineAI },
+    { spec, asset: encoded, phase, format, config, onlineAI, studio: !!runtime.studio },
     opticalBench,
     sheet,
     viewer,
@@ -4959,6 +5029,11 @@ function viewer(repack) {
   "use strict";
   const $ = (id) => document.getElementById(id);
   const seed = JSON.parse($("seed").textContent);
+  const host = seed.studio && globalThis.frameElement?.studio;
+  if (host) {
+    Object.assign(seed, host.initial, { onlineAI: true });
+    host.initial = null;
+  }
   const canvas = $("screen");
   const $$ = (s) => [...document.querySelectorAll(s)];
   const pressed = (id, x) => $(id).setAttribute("aria-pressed", x ? "true" : "false");
@@ -4983,6 +5058,9 @@ function viewer(repack) {
   let view = seed.config?.view || kind,
     format = seed.format;
   let rigs = { led: C.rig(C.cityRig), paper: C.rig(C.card) };
+  if (seed.config?.rigs) {
+    for (const key of ["paper", "led"]) rigs[key] = C.rig(seed.config.rigs[key]);
+  }
   rigs[kind] = C.rig(seed.spec);
   let s = rigs[kind],
     opts = C.settings(seed.config);
@@ -5008,7 +5086,6 @@ function viewer(repack) {
     skew = 0;
   const ranges = ["strength", "key", "depth", "depthCut", "zoom", "turn", "pan", "tilt", "roll"];
   let aiEnabled = !!seed.onlineAI,
-    aiLoader = null,
     aiBusy = false,
     aiNote = "",
     aiRunSeq = 0,
@@ -5693,7 +5770,7 @@ function viewer(repack) {
               : tr("Landscape", "宽幅取景")
             : scene.matte?.hasAlpha
               ? asset.aiAlpha
-                ? tr("AI cutout", "AI 主体分离")
+                ? tr("Cutout", "主体分离")
                 : tr("Source alpha", "原图透明度")
               : scene.matte?.stable
                 ? tr("Subject", "主体分离")
@@ -5723,9 +5800,9 @@ function viewer(repack) {
         "ai-status",
         aiNote ||
           (asset?.aiAlpha
-            ? tr("Local AI cutout + depth", "本地 AI 抠图与真深度已就绪")
+            ? asset.depthMap ? tr("Local cutout + depth", "本机抠图与深度") : tr("Local cutout", "本机抠图")
             : aiEnabled
-              ? tr("Local WebGPU/WASM AI", "本地浏览器 AI（图片不上传）")
+              ? tr("Local processing", "本机处理")
               : tr("Classic instant mode", "经典离线即时模式")),
       );
     }
@@ -5807,6 +5884,7 @@ function viewer(repack) {
     document.title = tr("CreaseRay · Corner studio", "CreaseRay · 转角影棚");
     sub("language", tr("中", "EN"));
     tip("language", tr("切换到中文", "Switch to English"));
+    if (host) tip("return-studio", tr("Return to Studio", "返回工作台"));
     for (let n of $$("[data-zh]")) n.textContent = tr(n.dataset.en, n.dataset.zh);
     for (let n of $$("[data-zh-tip]")) {
       n.title = tr(n.dataset.enTip, n.dataset.zhTip);
@@ -6062,96 +6140,36 @@ function viewer(repack) {
     delete img.rgba;
     img.neuralAlpha = { w: img.aiW, h: img.aiH, data: cleaned };
   }
-  async function ensureAIEngine(onStatus) {
-    if (aiLoader) return aiLoader;
-    aiLoader = (async () => {
-      onStatus(tr("Loading local AI runtime…", "加载本地 AI 引擎…"));
-      const tf = await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1/+esm");
-      tf.env.allowLocalModels = false;
-      tf.env.useBrowserCache = true;
-      let device = "wasm";
-      try {
-        if (navigator.gpu && (await navigator.gpu.requestAdapter())) device = "webgpu";
-      } catch {}
-      const hosts = ["https://huggingface.co/"];
-      async function loadWithFallback(fn, labelText) {
-        let lastErr;
-        for (const host of hosts) {
-          tf.env.remoteHost = host;
-          try {
-            return await fn((p) => {
-              if (p?.status === "progress" && typeof p.progress === "number")
-                onStatus(labelText + " " + Math.round(p.progress) + "%");
-            });
-          } catch (err) {
-            lastErr = err;
-          }
-        }
-        throw lastErr;
-      }
-      const segProc = await loadWithFallback(
-        (cb) => tf.AutoProcessor.from_pretrained("onnx-community/ormbg-ONNX", { progress_callback: cb }),
-        tr("Downloading cutout model…", "缓存本地抠图模型…"),
-      );
-      let segModel;
-      // ormbg uses MaxPool(ceil_mode=1) which WebGPU EP does not yet support, and int8 uses ConvInteger.
-      // WASM with fp16 (88 MB, cached once in CacheStorage) runs cleanly across Chrome, Safari, and Firefox!
-      const segPlans = [
-        { dtype: "fp16", device: "wasm" },
-        { dtype: "fp32", device: "wasm" },
-      ];
-      let lastSegErr;
-      for (const plan of segPlans) {
-        try {
-          segModel = await loadWithFallback(
-            (cb) =>
-              tf.AutoModel.from_pretrained("onnx-community/ormbg-ONNX", {
-                ...plan,
-                progress_callback: cb,
-              }),
-            tr("Downloading cutout model…", "缓存本地抠图模型…"),
-          );
-          break;
-        } catch (err) {
-          lastSegErr = err;
-        }
-      }
-      if (!segModel) throw lastSegErr;
-      const depthPlans =
-        device === "webgpu"
-          ? [
-              { dtype: "q4f16", device: "webgpu" },
-              { dtype: "fp16", device: "webgpu" },
-              { dtype: "fp16", device: "wasm" },
-            ]
-          : [
-              { dtype: "fp16", device: "wasm" },
-              { dtype: "q4", device: "wasm" },
-            ];
-      let depthDevice = "wasm";
-      const depthPromise = (async () => {
-        for (const plan of depthPlans) {
-          try {
-            const p = await loadWithFallback(
-              (cb) =>
-                tf.pipeline("depth-estimation", "onnx-community/depth-anything-v2-small", {
-                  ...plan,
-                  progress_callback: cb,
-                }),
-              tr("Caching depth model…", "缓存本地真深度模型…"),
-            );
-            depthDevice = plan.device;
-            return p;
-          } catch {}
-        }
-        return null;
-      })();
-      return { tf, segProc, segModel, depthPromise, get device() { return depthDevice; } };
-    })().catch((err) => {
-      aiLoader = null;
-      throw err;
+  // The full studio delegates to its own isolated worker. The explicit
+  // onlineAI library option has an independent pinned, opt-in worker.
+  function analyze(img, status) {
+    const raw = new Uint8ClampedArray((img.origData || img.data).buffer);
+    const w = img.w, h = img.h;
+    const factor = Math.min(1, 1024 / Math.max(w, h));
+    const width = Math.max(1, Math.round(w * factor));
+    const height = Math.max(1, Math.round(h * factor));
+    const src = surface(w, h);
+    src.getContext("2d").putImageData(new ImageData(raw, w, h), 0, 0);
+    const frame = surface(width, height);
+    const context = frame.getContext("2d");
+    context.drawImage(src, 0, 0, width, height);
+    src.width = 0;
+    if (host) return host.analyze(frame, status);
+    const code = $("remote-analysis").textContent;
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+      const worker = new Worker(url, { type: "module" });
+      const finish = (result) => {
+        URL.revokeObjectURL(url);
+        worker.terminate();
+        if (result?.mask) resolve(result);
+        else reject(Error("Model unavailable"));
+      };
+      worker.onerror = (event) => { event.preventDefault(); finish(); };
+      worker.onmessage = ({ data }) => data.progress ? status(data.progress) : finish(data);
+      const data = context.getImageData(0, 0, width, height).data;
+      worker.postMessage({ data, width, height }, [data.buffer]);
     });
-    return aiLoader;
   }
   async function runLocalAI(img, mark) {
     if (!seed.onlineAI || !aiEnabled || !img?.data || img.nativeAlpha || s.window) return;
@@ -6165,73 +6183,23 @@ function viewer(repack) {
       labels();
     };
     try {
-      const t0 = performance.now();
-      const eng = await ensureAIEngine(setStatus);
+      setStatus(tr("Separating subject locally…", "正在本机分离主体…"));
+      const { width, height, mask, depth } = await analyze(img, setStatus);
       if (!alive()) return;
-      const w = img.w,
-        h = img.h;
-      const srcU8 = new Uint8ClampedArray(img.origRaw.buffer, img.origRaw.byteOffset, w * h * 4);
-      const rawImg = new eng.tf.RawImage(srcU8, w, h, 4).rgb();
-
-      if (!img.aiAlpha) {
-        setStatus(tr("Separating subject locally…", "本机 AI 正在分离主体…"));
-        const { pixel_values } = await eng.segProc(rawImg);
-        const res = await eng.segModel({ pixel_values });
-        const outTensor = res.alphas || res.output || Object.values(res)[0];
-        const aScale = Math.min(1, 512 / Math.max(w, h));
-        const aw = Math.max(1, Math.round(w * aScale)),
-          ah = Math.max(1, Math.round(h * aScale));
-        const maskImg = await eng.tf.RawImage.fromTensor(outTensor[0].mul(255).to("uint8")).resize(aw, ah);
-        if (!alive()) return;
-        const alphaU8 = new Uint8Array(aw * ah);
-        const mStride = maskImg.channels || 1;
-        for (let i = 0; i < aw * ah; i++) alphaU8[i] = maskImg.data[i * mStride];
-        img.aiAlpha = alphaU8;
-        img.aiW = aw;
-        img.aiH = ah;
-      }
-
+      img.aiW = img.depthW = width;
+      img.aiH = img.depthH = height;
+      img.aiAlpha = mask;
+      img.depthMap = depth;
       img.aiOff = false;
       if (!img.backdrop) img.backdrop = makeBackdrop(img);
       applyNeuralAsset(img, opts.depthCut, opts.neuralStrokes);
-      const heroReady = C.evalNeuralHero(img.neuralAlpha.data, img.aiW, img.aiH).heroReady;
-      img.aiHeroReady = heroReady;
-      if (!userPickedMode && (opts.mode === "auto" || opts.mode === "pop" || opts.mode === "portal")) {
-        opts.mode = heroReady ? "pop" : "portal";
-      }
+      img.aiHeroReady = C.evalNeuralHero(img.neuralAlpha.data, width, height).heroReady;
+      if (!userPickedMode) opts.mode = img.aiHeroReady ? "pop" : "portal";
       opts.backdrop = true;
-      const dt = ((performance.now() - t0) / 1000).toFixed(1);
-      if (!img.depthMap) {
-        setStatus(
-          heroReady
-            ? tr("Local AI cutout ready · loading depth…", "本地 AI 破框就绪 · 加载真深度中…")
-            : tr("Scenic frame · loading depth…", "风景构图 · 加载真深度中…"),
-        );
-      }
+      aiBusy = false;
+      setStatus(depth ? tr("Local cutout + depth", "本机抠图与深度") : tr("Local cutout", "本机抠图"));
       rebuild();
       thumbnail();
-
-      if (!img.depthMap) {
-        const depthPipe = await eng.depthPromise;
-        if (!depthPipe || !alive()) return;
-        const dOut = await depthPipe(rawImg);
-        const dScale = Math.min(1, 384 / Math.max(w, h));
-        const dw = Math.max(1, Math.round(w * dScale)),
-          dh = Math.max(1, Math.round(h * dScale));
-        const dImg = await dOut.depth.resize(dw, dh);
-        if (!alive()) return;
-        const depthU8 = new Uint8Array(dw * dh);
-        const dStride = dImg.channels || 1;
-        for (let i = 0; i < dw * dh; i++) depthU8[i] = dImg.data[i * dStride];
-        img.aiOff = false;
-        img.depthMap = depthU8;
-        img.depthW = dw;
-        img.depthH = dh;
-      }
-      if (!alive()) return;
-      aiBusy = false;
-      setStatus(tr("Local AI cutout + depth · " + eng.device.toUpperCase(), "本地 AI 破框与真深度已就绪"));
-      rebuild();
     } catch (e) {
       if (alive()) {
         aiBusy = false;
@@ -6281,7 +6249,6 @@ function viewer(repack) {
           );
         img.nativeAlpha = !!img.rgba;
         img.origData = img.data.slice();
-        img.origRaw = new Uint8Array((img.rgba || img.data).buffer.slice(0));
       }
       if (mark !== io || lock || document.querySelector("dialog[open]")) return;
       const measure = C.rig(s);
@@ -6458,6 +6425,10 @@ function viewer(repack) {
         else delete opts.neuralStrokes;
         opts.mode = "pop";
         applyNeuralAsset(asset, opts.depthCut, opts.neuralStrokes);
+        if (host?.refine) {
+          host.finish(strokes.length ? { mask: asset.neuralAlpha.data.slice() } : null);
+          return;
+        }
         rebuild();
         dialog.close();
         return;
@@ -6542,6 +6513,7 @@ function viewer(repack) {
     };
     dialog.addEventListener("close", () => {
       line = base = marks = strokes = null;
+      if (host?.refine) host.finish();
     });
   }
 
@@ -6730,7 +6702,7 @@ function viewer(repack) {
         asset.aiOff = false;
         applyNeuralAsset(asset, opts.depthCut, opts.neuralStrokes);
         if (!userPickedMode) opts.mode = asset.aiHeroReady === false ? "portal" : "pop";
-        aiNote = tr("Local AI cutout + depth", "本地 AI 破框与真深度已就绪");
+        aiNote = asset.depthMap ? tr("Local cutout + depth", "本机抠图与深度") : tr("Local cutout", "本机抠图");
         rebuild();
         thumbnail();
       } else {
@@ -6805,7 +6777,10 @@ function viewer(repack) {
         if (part) {
           location.hash = zh ? "zh" : "en";
         } else if (document.body.classList.contains("expanded")) expanded(false);
-        else releaseEye();
+        else if (host && !inspect) {
+          e.preventDefault();
+          host.back?.();
+        } else releaseEye();
         return;
       }
       if (part || e.target.closest("input,select,textarea,[contenteditable]")) return;
@@ -7053,7 +7028,7 @@ function viewer(repack) {
     checkJob();
     download(file, name);
   };
-  async function save(key) {
+  async function save(key, returning = false) {
     if (lock || task) return;
     task = {};
     lock = true;
@@ -7090,6 +7065,7 @@ function viewer(repack) {
         const conf = {
           ...opts,
           stage: kind,
+          rigs,
           view,
           paused: !playing,
           fold,
@@ -7099,7 +7075,11 @@ function viewer(repack) {
           lang: zh ? "zh" : "en",
         };
         const html = repack({ spec: s, asset: share, phase: phase(), format, config: conf, onlineAI: false });
-        checkedDownload(new Blob([html], { type: "text/html;charset=utf-8" }), "creaseray.html");
+        const page = new Blob([html], { type: "text/html;charset=utf-8" });
+        if (returning) {
+          checkJob();
+          host.finish({ page });
+        } else checkedDownload(page, "creaseray.html");
       } else if (key === "preset") {
         checkedDownload(
           new Blob([JSON.stringify(s, null, 2) + "\n"], { type: "application/json" }),
@@ -7530,7 +7510,39 @@ function viewer(repack) {
     scaled();
     scheduleHi();
   }
+  function bindReturn() {
+    // Compare applied values, never playback time or an unsubmitted field.
+    // Keep a reference to the current asset so replacing it also counts.
+    const signature = () => JSON.stringify([rigs, format, opts, aiEnabled]);
+    const original = signature(), artwork = asset;
+    const guard = $("leave");
+    host.back = () => {
+      if (task || lock || document.querySelector("dialog[open]")) return;
+      if (artwork === asset && signature() === original) host.finish();
+      else guard.showModal();
+    };
+    $("stay").onclick = () => guard.close();
+    $("discard").onclick = () => host.finish();
+    $("save-return").onclick = () => {
+      guard.close();
+      $("exports").showModal();
+      save("standalone", true);
+    };
+    $("return-studio").disabled = false;
+    $("return-studio").onclick = host.back;
+    if (host.refine) $("refine").click();
+  }
   async function boot() {
+    if (host) {
+      show("wordmark", false);
+      show("return-studio", true);
+      $("return-studio").disabled = true;
+      document.body.classList.toggle("refining", !!host.refine);
+    }
+    if (host?.remote || (!host && seed.onlineAI)) {
+      const info = document.querySelector(".local");
+      info.innerHTML = '<span data-en="First photo uses ~130 MB including models from Hugging Face. Photo stays local." data-zh="首次导入约需下载 130 MB，含 Hugging Face 模型。照片留在本机。"></span>';
+    }
     responsive();
     translate();
     const img = seed.asset?.src ? await raster(seed.asset.src) : seed.asset || null;
@@ -7578,6 +7590,13 @@ function viewer(repack) {
     mobile.addEventListener("change", responsive);
     new ResizeObserver(responsive).observe($("stage"));
     requestAnimationFrame(tick);
+    if (host?.file) {
+      const file = host.file;
+      host.file = null;
+      await load(file);
+    }
+    if (host) bindReturn();
+    document.documentElement.dataset.ready = "1";
   }
   boot().catch(fail);
 }

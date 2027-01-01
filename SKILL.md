@@ -3,9 +3,9 @@ name: creaseray
 description: Make a pop-out photo, relief panorama or shaded OBJ on a two-panel corner, or project an existing PNG sequence. Use for a folded A4 or Letter illusion, an anamorphic corner display, or replacing a graphic on a measured screen. Produces a flat strip, interactive preview and print proof locally.
 ---
 
-# CreaseRay
+# CreaseRay 1.0.0
 
-Use Node 22+ and the `creaseray.mjs` beside this file. Set `ENGINE` to its absolute path and run from the intended output directory.
+Use Node 22.12+ and the `creaseray.mjs` beside this file. Set `ENGINE` to its absolute path and run from the intended output directory.
 
 - **Try the screen** with `node "$ENGINE" --wall --open`. For your own photo, use `node "$ENGINE" --wall --art poster.png`. The first is a simulated wall. For a real display, ask for the rig or missing dimensions before labelling any proof venue-ready.
 - **Try the paper ray** with `node "$ENGINE" --try`. For US Letter add `--letter`. Show the interactive `preview.html` and point out the scale bar on `fold.pdf`.
