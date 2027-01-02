@@ -139,6 +139,12 @@ function removeToast() {
     saveUrl = null
   }
 }
+function dismiss() {
+  const opener = document.querySelector('[data-toggle][aria-expanded=true]')
+  closeMenus()
+  removeToast()
+  opener?.focus({ preventScroll: true })
+}
 let orbited = false
 function restoreHint() {
   if (!orbited) $('hint').hidden = false
@@ -165,8 +171,7 @@ function fatal(key) {
 function task(type) {
   busy = type
   document.body.dataset.busy = String(!!type)
-  for (const e of [$('dock'), document.querySelector('.actions'), document.querySelector('.modes')])
-    e.inert = !!type
+  for (const e of [$('dock'), document.querySelector('.actions')]) e.inert = !!type
   if (busy) {
     quiet()
     closeMenus()
@@ -481,12 +486,16 @@ function interactions() {
     b =>
       (b.onclick = () => {
         const pop = $(b.dataset.toggle),
-          show = pop.hidden
+          show = b.getAttribute('aria-expanded') !== 'true'
         closeMenus()
         quiet()
         removeToast()
         pop.hidden = !show
         if (show && pop.id === 'save-menu') {
+          const print = b.id === 'fold-print'
+          pop.classList.toggle('print', print)
+          pop.dataset.label = print ? 'foldTitle' : 'select'
+          pop.setAttribute('aria-label', t(pop.dataset.label))
           pop.scrollTop = 0
           last = 0
           platePreview()
@@ -496,13 +505,7 @@ function interactions() {
           pop.querySelector('button:not([hidden])')?.focus({ preventScroll: true })
       })
   )
-  all('[data-dismiss]').forEach(
-    b =>
-      (b.onclick = () => {
-        closeMenus()
-        removeToast()
-      })
-  )
+  all('[data-dismiss]').forEach(b => (b.onclick = dismiss))
   all('[data-location]').forEach(b => (b.onclick = () => setStage(b.dataset.location)))
   all('button[data-art]').forEach(b => (b.onclick = () => switchArt(b.dataset.art)))
   all('[data-save]').forEach(b => (b.onclick = () => save(b.dataset.save)))
@@ -620,11 +623,8 @@ function interactions() {
   canvas.addEventListener('dblclick', resetView)
   window.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
-      const opener = document.querySelector('[data-toggle][aria-expanded=true]')
       cancel()
-      closeMenus()
-      removeToast()
-      opener?.focus({ preventScroll: true })
+      dismiss()
       return
     }
     if (busy || e.metaKey || e.ctrlKey || e.altKey || e.target.matches('input,summary')) return

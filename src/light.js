@@ -126,23 +126,27 @@ export function createLight(scene, renderer) {
 export const shadowFns = /* glsl */ `
   #include <shadowmap_pars_fragment>
   #include <shadowmask_pars_fragment>
-  float lightArea(float radius){
-    float centre=getShadowMask();
+  // The return and the sill are close receivers. On the recessed face
+  // integrate a much wider light source, without a hard centre sample.
+  float lightArea(float radius, float core){
     #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
       vec3 p=vDirectionalShadowCoord[0].xyz/vDirectionalShadowCoord[0].w;
+      if(any(lessThan(p,vec3(0.)))||any(greaterThan(p,vec3(1.))))return 1.;
       float theta=6.283*fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
       vec2 disk=vec2(cos(theta),sin(theta))*radius;
       float visibility=0.;
       for(int i=0;i<24;i++){
-        vec2 off=disk*sqrt((float(i)+.5)/24.);
+        vec2 off=disk*vec2(.75,1.)*sqrt((float(i)+.5)/24.);
         visibility+=texture2DCompare(directionalShadowMap[0],p.xy+off,p.z-.00043);
         disk=mat2(-.737369,.67549,-.67549,-.737369)*disk;
       }
-      return mix(centre,visibility/24.,.91);
+      if(core==0.)return visibility/24.;
+      return mix(visibility/24.,getShadowMask(),core);
     #else
-      return centre;
+      return 1.;
     #endif
   }
+  float lightArea(float radius){return lightArea(radius,.09);}
 `
 export function illuminate(material, uniforms, fragment, setup = '') {
   // Reuse standard PBR, shadow samplers, light arrays and fog.
@@ -203,7 +207,7 @@ export const concrete = /* glsl */ `
 export const ledShader =
   concrete +
   /* glsl */ `
-  uniform float clockPhase,stageStyle,hasImage,surfaceMode,physical,water;
+  uniform float clockPhase,stageStyle,hasImage,surfaceMode,physical,water,photoShadow;
   uniform sampler2D plate,coverage;
   uniform mat4 worldToRelief;
   uniform vec2 reliefSize;
@@ -287,7 +291,9 @@ export const ledBody = /* glsl */ `
     c+=tint*.16*water*flow(r*1.5,ph);
   }
   bool plaza=stageStyle>.5&&stageStyle<1.5;
-  float visibility=lightArea(plaza?.0052:.0095);
+  bool back=surfaceMode<.5;
+  float radius=mix(plaza?.032:.025,.052,photoShadow);
+  float visibility=back?lightArea(radius,0.):lightArea(.0052);
   if(plaza){
     if(surfaceMode>.5)c*=formed(vec2(13.6*p.x,1.54*p.y))*.77;
     // Broad occlusion near the subject complements the directional
@@ -296,10 +302,13 @@ export const ledBody = /* glsl */ `
     vec2 st=s.xy/reliefSize+.5;
     float occ=textureLod(coverage,st,6.).g;
     float valid=step(max(abs(st.x-.5),abs(st.y-.5)),.5);
-    c*=1.-occ*valid*.52*exp(-abs(s.z)*.139)*(1.-physical);
+    c*=1.-occ*valid*mix(.31,.08,photoShadow)*exp(-abs(s.z)*.22)*(1.-physical);
   }
   vec3 dark=plaza?vec3(.108,.127,.179):vec3(.105,.17,.245);
-  dark=mix(dark,vec3(.225,.267,.333),hasImage);
+  // The photographic backdrop already carries the original lighting.
+  // A low-contrast penumbra avoids a second cutout behind the subject.
+  if(back)dark=mix(dark,vec3(1.),plaza?.39:.27);
+  dark=mix(dark,vec3(.784,.806,.842),photoShadow);
   c*=mix(dark,vec3(1.),visibility);
   outgoingLight=(c+outgoingLight*.076)*mix(lattice(p),vec3(1.),physical);
   // Broad optical bloom is for the blended display. Once the emitters

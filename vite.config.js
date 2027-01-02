@@ -26,7 +26,7 @@ function webFiles(pages) {
     async writeBundle({ dir }) {
       await writeFile(join(dir, 'workbench.html'), workbench())
       await writeFile(join(dir, 'offline.json'), await offlinePayload())
-      const entries = ['NOTICE.txt', 'licenses', 'mark.svg', 'art']
+      const entries = ['NOTICE.txt', 'licenses', 'mark.svg', 'og-preview.png', 'art']
       if (!pages) entries.push('models')
       for (const entry of entries) await cp(join('public', entry), join(dir, entry), { recursive: true })
     }

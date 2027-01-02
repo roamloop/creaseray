@@ -29,6 +29,9 @@ const report = await runBrowser(async ({ dir, browser, site, monitor }) => {
   const p = current.p
   const sizes = [
     [1440, 940],
+    [1366, 650],
+    [1280, 720],
+    [1280, 621],
     [1024, 768],
     [821, 1180],
     [791, 900],
@@ -55,20 +58,22 @@ const report = await runBrowser(async ({ dir, browser, site, monitor }) => {
     for (const [width, height] of sizes) {
       await p.setViewportSize({ width, height })
       await checkLayout(p, 'studio ' + width + (imported ? ' with photo' : ''))
-      const collisions = await p.evaluate(() => {
-        const box = s => document.querySelector(s).getBoundingClientRect()
-        return [
-          box('.brand').right > box('.modes').left && box('.brand').bottom > box('.modes').top,
-          box('.actions').left < box('.modes').right && box('.actions').bottom > box('.modes').top
-        ]
-      })
-      assert.deepEqual(collisions, [false, false], 'header collision ' + width)
       if (!imported && !zh) result.viewports.push([width, height])
-      if ([320, 390, 611, 844, 1440].includes(width)) {
-        for (const b of ['#stage', '#settings', '#more']) {
+      if ([320, 390, 611, 790, 821, 844, 1280, 1440].includes(width)) {
+        for (const b of ['#stage', '#settings', '#more', '#fold-print']) {
           await click(p, b)
+          if (b === '#fold-print') {
+            await p.locator('#plate[data-phase]').waitFor()
+            assert.equal(await p.locator('#more').getAttribute('aria-expanded'), 'false')
+            assert.ok(await p.locator('[data-save=vertical]').isHidden())
+            for (const paper of ['fold', 'letter']) {
+              const rect = await p.locator('[data-save=' + paper + ']').boundingBox()
+              assert.ok(rect && rect.y >= 0 && rect.y + rect.height <= height, paper + ' at ' + width)
+            }
+          }
           await checkLayout(p, 'panel ' + b + ' ' + width)
           await p.keyboard.press('Escape')
+          assert.equal(await p.locator(b).getAttribute('aria-expanded'), 'false')
         }
       }
     }

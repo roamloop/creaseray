@@ -40,13 +40,16 @@ export function shell() {
   $('ui').innerHTML = `
    <header class="top">
      <div class="brand"><img src="${asset('mark.svg')}" alt="" width="31" height="31"/>CreaseRay</div>
-     <div class="modes panel" role="group" data-label="view">
-       <button data-mode="free" aria-pressed="true">${icon('fit')}${text('studio')}</button>
-       <button data-mode="vertical" aria-pressed="false" ${label('vertical')}>${icon('vertical')}9:16</button>
-       <button data-mode="wide" aria-pressed="false" ${label('wide')}>${icon('wide')}16:9</button>
-     </div>
      <div class="actions">
        <button id="lang" ${label('language')}>${icon('globe')}${text('lang')}</button>
+       <div class="formats">
+         <div class="modes panel" role="group" data-label="view">
+           <button data-mode="free" aria-pressed="true">${icon('fit')}${text('studio')}</button>
+           <button data-mode="vertical" aria-pressed="false" ${label('vertical')}>${icon('vertical')}9:16</button>
+           <button data-mode="wide" aria-pressed="false" ${label('wide')}>${icon('wide')}16:9</button>
+         </div>
+         <button id="fold-print" class="panel" data-toggle="save-menu" aria-controls="save-menu" aria-expanded="false">${icon('fold')}${text('foldPrint')}</button>
+       </div>
        <div class="export-control">
         <button id="quick" data-tip="hintVideo">${icon('export')}${text('export')}</button>
         <button id="more" aria-haspopup="true" aria-expanded="false" aria-controls="save-menu" data-toggle="save-menu" ${label('more')}>${icon('down')}</button>
@@ -54,18 +57,24 @@ export function shell() {
      </div>
    </header>
    <section id="save-menu" class="panel popup" hidden data-label="select">
-      <div class="menu-title">${text('clip')}${close()}</div>
-      ${preset('vertical', '9:16')}${preset('wide', '16:9')}${preset('gif', 'GIF')}${preset('still', 'PNG')}
-      <div class="menu-title alt">${text('physical')}<span class="eye-label">${text('designEye')}</span></div>
+      <div class="menu-title"><span class="export-only">${text('clip')}</span><span class="print-only">${text('foldTitle')}</span>${close()}</div>
+      <div class="export-only">
+        ${preset('vertical', '9:16')}${preset('wide', '16:9')}${preset('gif', 'GIF')}${preset('still', 'PNG')}
+        <div class="menu-title alt">${text('physical')}<span class="eye-label">${text('designEye')}</span></div>
+      </div>
       <div id="plate-view">
        <canvas id="plate" width="624" height="290" data-label="designEye" role="img"></canvas>
        <span id="plate-status" role="status"></span>
        <label><input id="plate-phase" type="range" min="0" max="6000" step="1" data-label="plateTime"><output id="plate-clock" for="plate-phase"></output></label>
       </div>
-      ${preset('fold', 'PDF')}${preset('letter', 'PDF')}${preset('strip', 'PNG')}${preset('stripLoop', text('seconds6'))}${preset('rig', 'JSON')}
-      <div class="menu-title alt">${text('editable')}</div>
-      ${preset('project', 'HTML')}
-      ${archive ? '' : preset('measure', '↗')}
+      <div class="paper-options">${preset('fold', 'PDF')}${preset('letter', 'PDF')}</div>
+      <div class="export-only">
+        ${preset('strip', 'PNG')}${preset('stripLoop', text('seconds6'))}${preset('rig', 'JSON')}
+        <div class="menu-title alt">${text('editable')}</div>
+        ${preset('project', 'HTML')}
+        ${archive ? '' : preset('measure', '↗')}
+      </div>
+      <p class="print-only">${text('foldGuide')}</p>
    </section>
    <div class="bottom">
     ${archive ? '' : `<button id="refine-mask" class="panel" hidden>${icon('refine')}${text('refineMask')}</button>`}

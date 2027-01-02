@@ -1,4 +1,4 @@
 interface:
-  display_name: "CreaseRay 1.0.0"
+  display_name: "CreaseRay 1.1.0"
   short_description: "Turn a photo or mesh into a pop-out print or LED strip"
   default_prompt: "Use $creaseray to fit my artwork to a folded card or a measured corner display and return a local proof."

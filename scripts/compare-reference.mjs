@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import * as current from '../creaseray.mjs'
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const frozen = JSON.parse(await readFile('tests/fixtures/reference-0.3.0.json', 'utf8'))
+const { version } = JSON.parse(await readFile('package.json', 'utf8'))
 const file = process.argv[2] ? pathToFileURL(process.argv[2]) : null
 const baseline = frozen.sourceSha256
 const tests = await readFile('test.mjs')
@@ -88,7 +89,7 @@ for (const [name, format, rig, make, options, phase] of cases) {
     if (previous) assert.equal(sha(previous.files.get(file)), digest, name + ' ' + file)
     results[file] = digest
   }
-  assert.match(next.files.get('preview.html'), /CreaseRay 1\.0\.0/)
+  assert.ok(next.files.get('preview.html').includes('CreaseRay ' + version), 'wrong preview version')
   report.cases.push({ name, format, identical: results })
 }
 assert.deepEqual(report, frozen)

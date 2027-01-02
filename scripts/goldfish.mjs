@@ -50,8 +50,13 @@ const spine = [
   [2.86, 0.06, 1.23, 1.14, 1.17],
   [3.26, 0.06, 1.75, 0.76, 0.81],
   [3.42, -0.05, 2.06, 0.37, 0.45],
-  [3.45, -0.11, 2.2, 0.045, 0.045]
+  // Close the sweep. Even a small open tip exposes the far side in
+  // the height map and pulls the mouth into a notch during the turn.
+  [3.45, -0.11, 2.238, 0, 0]
 ]
+// The mouth is a crease in the turning snout. Its two soft ridges meet
+// the cheek at one end and follow the contour around the far side.
+const mouthLine = t => -0.065 - 0.037 * sin(PI * t) + 0.058 * t * t
 function body(u, a) {
   const [x, y, z, h, r] = curve(spine, u)
   const yaw = lerp(0.43, 0.94, smooth(0.48, 1, u))
@@ -60,7 +65,14 @@ function body(u, a) {
   // A shallow crescent overlaps the fork. Avoid a flat cap where
   // the last row of scales meets the upper and lower rays.
   const fork = (1 - smooth(0, 0.124, u)) * (0.184 - 0.46 * vertical * vertical)
-  return [x + fork - sin(yaw) * wide, y + h * vertical, z + cos(yaw) * wide]
+  const X = x + fork - sin(yaw) * wide,
+    Y = y + h * vertical
+  const t = sat((X - 3.07) / 0.73)
+  const gap = Y - mouthLine(t)
+  const lip =
+    smooth(0, 0.62, t) *
+    (0.047 * gauss((gap - 0.052) * 14) + 0.031 * gauss((gap + 0.058) * 12) - 0.018 * gauss(gap * 33))
+  return [X + lip * t, Y, z + cos(yaw) * wide + lip]
 }
 function shimmer(N, base, s = 0.5) {
   const x = N[0],
@@ -92,20 +104,32 @@ function scales(u, v, N, x, y) {
     dist++
     rx++
   }
-  const id = hash(j - (rx >= 1 ? 1 : 0), i)
+  // Overlapping scales share a grain direction in small patches. Only
+  // the section of a ridge facing the light should catch a bright glint.
+  const column = j - (rx >= 1 ? 1 : 0)
+  const id = hash(column, i)
+  const tilt = hash(i - 71, column + 28)
+  const patch = noise(column * 0.32 + 4.7, i * 0.41)
   const g = hash(x * 2e3, y * 2e3)
   const feather = noise(x * 42, y * 49) - 0.5
   const seam = gauss((dist - 0.04 + 0.058 * feather) * (14 + 5 * id))
-  const specular = gauss((dist - 0.13) * 8) * (0.3 + 0.7 * id)
+  const ridge = dist - 0.084 - tilt * 0.099 + 0.061 * feather
+  const facet = gauss((ry - 0.51 * (tilt - 0.56)) * (2.6 + 2.1 * id))
+  const reflectance = smooth(0.24, 0.79, 0.47 * id + 0.53 * patch)
+  const specular = gauss(ridge * (6 + 6 * tilt)) * (0.12 + 0.81 * reflectance) * facet
   const under = gauss((dist - 0.96) * 10)
-  const local = (0.066 + 0.154 * id) * behind
-  const H = norm([N[0] + local * (0.9 - dist - 0.4 * seam), N[1] - 0.27 * behind * ry, N[2]])
+  const local = (0.048 + 0.127 * id) * behind
+  const H = norm([
+    N[0] + local * (0.9 - dist - 0.4 * seam),
+    N[1] + behind * (0.16 * (tilt - 0.5) - 0.21 * ry),
+    N[2]
+  ])
   // Benigoi red cap, mother-of-pearl belly and irregular white islands.
   const n =
     noise(u * 13, sa * 3.2) * 0.52 +
     noise(u * 33, sa * 7) * 0.23 +
     noise(u * 55, sa * 17) * 0.12 +
-    0.16 * id * behind
+    0.095 * (id + 0.56 * patch) * behind
   const cap = smooth(0.36, 0.53, u) * smooth(0.23, 0.48, sa + u * 0.42)
   let white = smooth(
     0.68,
@@ -114,10 +138,11 @@ function scales(u, v, N, x, y) {
   )
   white = max(white, smooth(-0.33, -0.61, sa + 0.15 * sin(u * 11) + 0.33 * (n - 0.47)))
   const tint = 0.34 + 0.24 * sin(13 * u + sa * 4) + 0.32 * sa + 0.38 * (n - 0.4)
-  const saturation = sat(tint + 0.074 * g + 0.38 * id * behind)
+  const saturation = sat(tint + 0.074 * g + 0.29 * id * behind)
   let C = mix([197, 12, 2], [255, 88, 2], saturation)
   C = mix(C, [199, 19, 8], 0.42 * smooth(0.65, 1, sa) + 0.16 * gauss((u - 0.59) * 21))
-  C = mix(C, mix([194, 120, 71], cream, 0.49 + 0.49 * sa + 0.21 * id), white)
+  const pearl = mix([202, 107, 48], cream, 0.56 + 0.32 * sa + 0.17 * id)
+  C = mix(C, pearl, white * (1 - 0.28 * smooth(-0.46, 0.4, sa)))
   // The gill plate overlaps the scale lattice.
   const gill = u - 0.643 + 0.095 * (1 - cos(2 * a)) - 0.016 * sin(3 * a)
   const etch = gauss(gill * 190) * smooth(-0.61, 0.04, sa) * smooth(0.78, 0.1, sa)
@@ -135,38 +160,51 @@ function scales(u, v, N, x, y) {
     membrane * (0.149 * gauss((fold - 0.007) * 142) + 0.36 * cheek * smooth(0.722, 0.955, freckles))
   )
   const brow = hypot((x - 2.35) * 1.04, y - 0.412)
-  const arc = smooth(0.29, 0.68, y)
-  C = add(C, sun, cheek * gauss((brow - 0.459) * 14) * 0.17 * (arc + 0.2))
-  C = mul(C, 1 - 0.143 * cheek * gauss((brow - 0.36) * 10) * (1 - arc))
+  const arc = smooth(0.21, 0.69, y) * (0.45 + freckles * 0.7)
+  C = add(C, sun, cheek * gauss((brow - 0.396) * 16) * 0.108 * arc)
+  C = mul(C, 1 - 0.25 * cheek * gauss((brow - 0.319) * 12) * (1 - arc))
   C = mul(
     C,
     1 +
-      behind * (-0.172 * seam - 0.071 * under + 0.11 * specular + 0.268 * (id - 0.5) + 0.153 * feather) +
+      behind *
+        ((-0.135 * seam - 0.066 * under) * (0.48 + patch) +
+          0.09 * specular +
+          0.177 * (id - 0.5) +
+          0.138 * feather) +
       0.038 * (g - 0.5)
   )
-  C = shimmer(H, C, 0.58)
+  C = shimmer(H, C, 0.47)
   const sheen =
     spec(H, [-0.28, 0.58, 0.764], 10) +
     0.62 * spec(H, [0.56, 0.43, 0.708], 19) +
     0.5 * spec(H, [-0.55, -0.38, 0.742], 6)
-  C = add(C, mix([255, 154, 43], cream, id), behind * (0.053 + 0.48 * sheen) * specular)
-  C = add(C, [201, 235, 245], behind * pow(id, 8) * smooth(0.28, 0.8, dist) * 0.31 * sheen)
-  C = add(
-    C,
-    cream,
-    behind * gauss((dist - 0.17) * 22) * gauss((ry + 0.14) * 8) * (0.032 + 0.62 * id) * (0.31 + sheen)
-  )
-  // Pinpoint glints on individual ridges. The belly catches cool light
-  // bounced back from the water while the back stays warm.
-  const sparkle = smooth(0.18, 0.5, feather) * gauss((dist - 0.31) * 6) * behind
-  C = add(C, [199, 240, 255], (0.16 + 0.67 * sheen) * sparkle + 0.109 * white * gauss((sa + 0.68) * 4))
+  const flash = (0.052 + 0.57 * sheen) * specular
+  C = add(C, mix([255, 157, 59], cream, tilt), behind * flash)
+  C = add(C, [201, 235, 245], behind * pow(id, 7) * smooth(0.22, 0.77, dist) * 0.29 * sheen * patch)
+  const glint = reflectance * gauss(ridge * 20) * gauss((ry + 0.52 * (0.5 - tilt)) * 11)
+  C = add(C, cream, behind * glint * (0.11 + 0.74 * sheen))
+  const sparkle = smooth(0.21, 0.49, feather) * facet * gauss((dist - 0.31) * 6) * behind
+  C = add(C, [199, 240, 255], (0.15 + 0.73 * sheen) * sparkle + 0.1 * white * gauss((sa + 0.68) * 4))
   C = mul(
     C,
     1 -
-      0.263 * gauss((hypot(x - 2.37, y - 0.43) - 0.336) * 5.5) -
+      0.218 * gauss((hypot(x - 2.37, y - 0.43) - 0.305) * 6.7) -
       0.38 * gauss((x - 1.39) * 3 + (y + 0.72) * 1.4) * gauss((y + 0.81) * 3)
   )
-  C = add(C, cream, 0.183 * gauss((gill - 0.005) * 210))
+  C = add(C, cream, 0.15 * gauss((gill - 0.005) * 210))
+  if (x > 2.9) {
+    const t = sat((x - 3.07) / 0.73)
+    const d = y - mouthLine(t)
+    const k = smooth(0.01, 0.47, t)
+    const lower = gauss((d + 0.087) * 13)
+    const line = smooth(0.014 + 0.037 * t, 0.002, abs(d))
+    C = mix(C, [200, 49, 21], k * 0.59 * lower)
+    C = add(C, [255, 176, 88], k * (0.21 * gauss((d - 0.063) * 23) + 0.1 * lower))
+    C = mix(C, [82, 22, 11], k * line)
+    const nose = hypot((x - 3.126) * 13.2, (y - 0.244 + (x - 3.126) * 0.24) * 27)
+    C = mul(C, 1 - 0.6 * gauss(nose))
+    C = add(C, sun, 0.136 * gauss((nose - 1.1) * 3) * smooth(0.24, 0.285, y))
+  }
   return C
 }
 const lobelight = (t, s) => sin(22 * s + 3 * t) + 0.47 * sin(36 * s - 2 * t)
@@ -212,44 +250,39 @@ function fan(mesh, base, tip, ribs, bend, ruff, kind = 0) {
   })
 }
 function eyes(mesh) {
-  // Curved cornea, radial gold iris filaments and two cool softbox reflections.
-  const eye = [2.346, 0.403, 2.232],
-    radius = 0.33
-  function disc(r, z, c) {
-    mesh.orb([eye[0], eye[1], eye[2] + z], [r * 0.964, r, r * 0.397], c, p => p, 96)
-  }
-  // A shaded socket under the brow, gold at the lower lid. Vary the
-  // limbus, not the pupil, so the reflection reads as a curved window.
-  disc(radius + 0.046, -0.047, (u, v, N, x, y) => {
-    const warm = sat(0.64 + (eye[1] - y) * 0.46)
-    return shimmer(N, mix([118, 25, 1], [229, 69, 19], warm), 0.285)
+  // One convex surface carries both iris and pupil. Shade the upper iris
+  // under the brow and leave flecks of bronze at the lower rim. The
+  // studio adds the moving corneal reflection.
+  const eye = [2.346, 0.403, 2.255]
+  mesh.orb(eye, [0.335, 0.34, 0.088], (u, v, N, x, y) => {
+    const warm = smooth(-0.26, 0.24, eye[1] - y)
+    const fleck = noise(x * 31, y * 45)
+    return mul(mix([126, 33, 7], [222, 93, 17], warm), 0.79 + 0.34 * fleck)
   })
-  disc(radius, 0.027, (u, v, N, x, y) => {
-    const a = atan2(y - eye[1], x - eye[0])
-    const h = hypot((x - eye[0]) / 0.964, y - eye[1]) / radius
-    const t = noise(a * 39, h * 4) * 0.56 + noise(109 * a, h * 16) * 0.44
-    const ochre = sat(0.264 + 0.97 * (t - 0.26) - 0.37 * sin(a))
-    let c = mix([60, 27, 15], [247, 183, 62], ochre)
-    c = add(c, [241, 229, 139], gauss((h - 0.746) * 17) * 0.815 * pow(t, 1.8))
-    c = mix(c, [21, 10, 8], smooth(0.85 + 0.049 * t, 0.989, h))
-    c = mul(c, 1 - 0.39 * smooth(0.13, 0.74, sin(a)))
-    return shimmer(N, c, 0.36)
-  })
-  const pupil = [eye[0] + 0.017, eye[1] + 0.012, eye[2] + 0.127]
-  mesh.orb(pupil, [0.218, 0.231, 0.104], (u, v, N, x, y) => {
-    const vx = (x - pupil[0]) / 0.218,
-      vy = (y - pupil[1]) / 0.231
-    const d = hypot(vx, vy)
-    const horizon = vy - 0.398 + 0.52 * vx * vx - 0.14 * vx
-    let c = mix([3, 7, 9], [32, 55, 73], smooth(-0.21, 0.11, horizon))
-    c = add(c, [187, 121, 48], 0.49 * gauss((d - 0.88) * 13) * sat(-vy))
-    c = add(c, [101, 188, 255], 0.2 * pow(1 - N[2], 1.55))
-    const highlight = smooth(0.345, 0.096, abs(vx + 0.368)) * smooth(0.173, 0.054, abs(horizon - 0.15))
-    c = add(c, cream, highlight * (1 - 0.82 * gauss((vx + 0.27) * 46)))
-    c = add(c, [195, 221, 255], 0.22 * gauss(horizon * 17) * gauss(vx * 1.6))
-    c = add(c, cream, smooth(0.081, 0.057, hypot(vx - 0.35, vy - 0.56)))
-    return c
-  })
+  mesh.orb(
+    [eye[0], eye[1], eye[2] + 0.038],
+    [0.294, 0.305, 0.146],
+    (u, v, N, x, y) => {
+      const dx = (x - eye[0]) / 0.294,
+        dy = (y - eye[1]) / 0.305
+      const a = atan2(dy, dx)
+      const h = hypot(dx, dy)
+      const fibres = 0.56 * noise(a * 32, h * 5) + 0.44 * noise(a * 86, h * 17)
+      const cloud = noise(dx * 4 + 2, dy * 4)
+      const light = smooth(0.49, -0.79, dy + 0.23 * dx + 0.27 * (cloud - 0.5))
+      const gold = light * sat(0.14 + 0.61 * (fibres - 0.27) + 0.88 * (cloud - 0.23))
+      let c = mix([50, 21, 13], [233, 139, 45], gold)
+      c = add(c, [249, 225, 135], light * smooth(0.59, 0.92, fibres) * (0.14 + cloud))
+      c = mix(c, [61, 22, 7], smooth(0.82 + 0.09 * cloud, 1.04, h))
+      const d = hypot(dx - 0.074, dy - 0.06)
+      const sky = smooth(0.04, 0.58, dy + 0.53 * dx * dx)
+      const pupil = mix([6, 7, 8], [34, 48, 57], sky)
+      c = mix(pupil, c, smooth(0.684, 0.757 + 0.06 * fibres, d))
+      return add(c, [87, 149, 185], 0.15 * sky * gauss((dy + dx * 0.2 - 0.48) * 6))
+    },
+    p => p,
+    96
+  )
 }
 export async function fish() {
   const tail = cast('silk-back')
@@ -412,18 +445,6 @@ export async function fish() {
   const main = cast('silk')
   main.surface(304, 282, (u, v) => body(u, (v - 0.5) * TAU), scales)
   eyes(main)
-  const lip = (u, v, N) => shimmer(N, mix([192, 46, 7], [253, 141, 58], 0.43 + 0.37 * sin(u * TAU)), 0.58)
-  main.orb([3.387, -0.062, 2.439], [0.218, 0.096, 0.078], (u, v, N) => mul([80, 19, 12], 1 + 0.26 * N[1]))
-  main.tube(
-    t => [
-      3.388 + 0.248 * cos(t * TAU),
-      -0.053 + 0.095 * sin(t * TAU) + 0.008 * cos(t * TAU * 2) + 0.04 * cos(t * TAU),
-      2.474 - 0.029 * cos(t * TAU)
-    ],
-    t => 0.037 + 0.025 * (1 + sin(t * TAU)) * 0.5,
-    lip
-  )
-  main.orb([3.126, 0.25, 2.307], [0.076, 0.035, 0.041], (u, v, N) => shimmer(N, [149, 44, 9], 0.43))
   await main.finish()
   const near = cast('silk-fin')
   fan(

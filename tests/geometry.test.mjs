@@ -1,8 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { Matrix4 } from 'three'
 import { panelPoint, rigFor, unfold } from '../src/rig.js'
 import { bearing, initial } from '../src/stage.js'
-import { chassis, span } from '../src/cabinet.js'
+import { chassis, height, span } from '../src/cabinet.js'
+import { aquarium } from '../src/water.js'
 
 function close(actual, want, tolerance = 1e-9) {
   assert.ok(Math.abs(actual - want) < tolerance, `${actual} vs ${want}`)
@@ -66,5 +68,43 @@ test('six-second camera sweep is periodic and a dragged camera stays put', () =>
     for (const t of [0, 0.1, 0.38, 0.996])
       close(bearing(initial, t, aspect), bearing(initial, t + 1, aspect))
     for (const t of [0, 0.5, 1]) close(bearing({ ...initial, manual: true, yaw: 18 }, t, aspect), 18)
+  }
+})
+test('rising air stays inside the curved opening from low and oblique views', t => {
+  const air = aquarium()
+  t.after(() => air.dispose())
+  const matrix = new Matrix4()
+  const mouth = { x: 2.1, y: -0.88, z: 2.6 }
+  for (const angle of [65, 90, 135]) {
+    const section = chassis(angle)
+    const [x, , z] = section(span, 0)
+    const jamb = { x: x + 0.017, y: z - 0.012 }
+    for (const yaw of [-18, 18]) {
+      const a = (yaw * Math.PI) / 180
+      const eye = { x: 11.2 * Math.sin(a), y: -4.56, z: 11.2 * Math.cos(a) }
+      const project = (x, z) => (eye.z * (x - eye.x)) / (eye.z - z)
+      for (let frame = 0; frame < 180; frame += 3) {
+        air.update(frame / 180, { mouth, eye, jamb })
+        assert.ok(air.mesh.count > 0)
+        for (let i = 0; i < air.mesh.count; i++) {
+          air.mesh.getMatrixAt(i, matrix)
+          const m = matrix.elements
+          const u = project(m[12], m[14])
+          // Intersect the actual fillet, independently of the two-plane
+          // approximation used to fade the particles during playback.
+          let lo = -span,
+            hi = span
+          for (let j = 0; j < 15; j++) {
+            const mid = (lo + hi) / 2
+            const [sx, , sz] = section(mid, 0)
+            if (project(sx, sz) < u) lo = mid
+            else hi = mid
+          }
+          const f = (eye.z - section(lo, 0)[2]) / (eye.z - m[14])
+          assert.ok(Math.abs(eye.x + f * (m[12] - eye.x)) + f * m[0] < x)
+          assert.ok(Math.abs(eye.y + f * (m[13] - eye.y)) + f * m[5] < height / 2)
+        }
+      }
+    }
   }
 })

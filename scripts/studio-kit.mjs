@@ -1,6 +1,6 @@
 // Run only against a built, loopback-only copy of the app. These helpers
 // operate the same controls and download events available to a visitor.
-import { mkdir, mkdtemp, rm, readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
@@ -14,7 +14,9 @@ export const json = (path, obj) => writeFile(path, JSON.stringify(obj, null, 2) 
 export const round = n => Math.round(n * 100) / 100
 export async function temporary(run) {
   const previous = process.env.TMPDIR
-  const base = tmpdir()
+  // Child processes use the resolved working directory in file URLs.
+  // On macOS the default temporary directory can start with a symlink.
+  const base = await realpath(tmpdir())
   const dir = await mkdtemp(join(base, 'v1-harden-cr-proof-'))
   process.env.TMPDIR = dir
   try {
@@ -128,7 +130,7 @@ export async function checkLayout(p, label) {
     )
     const out = []
     for (const node of document.querySelectorAll(
-      '.top,.brand,.actions,.modes,#viewport,#scene,#ui,.bottom,#dock,.dock-row,.transport,.popup:not([hidden]),.floating:not([hidden]),.menu-row,#open,#settings,#stage,#disclosure,#plate,#refine-mask,#hint'
+      '.top,.brand,.actions,.formats,.modes,#fold-print,.paper-options,#viewport,#scene,#ui,.bottom,#dock,.dock-row,.transport,.popup:not([hidden]),.floating:not([hidden]),.menu-row,#open,#settings,#stage,#disclosure,#plate,#refine-mask,#hint'
     )) {
       if (node.getClientRects().length === 0) continue
       const r = node.getBoundingClientRect()
@@ -137,10 +139,27 @@ export async function checkLayout(p, label) {
       const clipped = !node.classList.contains('bottom') && node.scrollWidth > node.clientWidth + 1
       if (r.left < -0.9 || r.right > innerWidth + 0.9 || clipped) out.push(node.id || node.className)
     }
-    return { width: innerWidth, height: innerHeight, overflow, out }
+    // The format controls can share a row or sit below the brand. Check
+    // their actual hit areas, including the two ways to open the sheet.
+    const buttons = ['.brand', '.modes', '#lang', '#fold-print', '.export-control', '#dock', '#save-menu']
+    const visible = buttons.filter(name => {
+      const el = document.querySelector(name)
+      return el.getClientRects().length && getComputedStyle(el).visibility === 'visible'
+    })
+    const collisions = []
+    for (const [i, name] of visible.entries()) {
+      const a = document.querySelector(name).getBoundingClientRect()
+      for (const other of visible.slice(i + 1)) {
+        const b = document.querySelector(other).getBoundingClientRect()
+        if (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)
+          collisions.push([name, other])
+      }
+    }
+    return { width: innerWidth, height: innerHeight, overflow, out, collisions }
   })
   assert.equal(metric.overflow, 0, 'Horizontal overflow on ' + label)
   assert.deepEqual(metric.out, [], 'Clipped content on ' + label)
+  assert.deepEqual(metric.collisions, [], 'Overlapping controls on ' + label)
   return metric
 }
 export async function dragFile(p, file = fixture) {
@@ -186,7 +205,7 @@ export async function download(p, kind, prefix) {
   const event = p.waitForEvent('download', { timeout: 180000 })
   if (kind === 'quick') await click(p, '#quick')
   else {
-    await click(p, '#more')
+    await click(p, kind === 'fold' || kind === 'letter' ? '#fold-print' : '#more')
     await click(p, '[data-save=' + kind + ']')
   }
   const file = await event

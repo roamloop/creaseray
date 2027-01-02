@@ -69,7 +69,6 @@ const deform = /* glsl */ `
   float lobe=smoothstep(.42,.59,uv.y)-.5;
   float wave=sin(uTime*2.-uv.x*8.+lobe*.83);
   transformed.z+=sweep*(wave*.62-.82-.44*cos(uTime))*uTail;
-  vWater=uTail+uFin;
   transformed.x+=uTail*(cos(uTime*2.-uv.x*8.)-.55)*.08*sweep;
   transformed.y+=uTail*sweep*(sin(uTime*2.-uv.x*9.+.8)*.17+lobe*.23*sin(3.*uTime-uv.x*7.));
   // The pelvic fin trails under the curved sill. Move its wet end behind
@@ -85,18 +84,16 @@ const deform = /* glsl */ `
   float fan=smoothstep(.27,.74,1.-uv.y);
   transformed.z+=uFin*fan*.278*sin(uTime*2.+uv.x*4.);
   transformed.y+=uFin*fan*.104*sin(uTime*2.-uv.x*3.);
-  // Articulate the jaw from a hinge behind the lips and track the lens
-  // with a slight pupil turn. Only the front body sheet owns this motion.
-  float gasp=.5+.5*cos(3.*uTime+.34);
-  // Fade across the cheek continuously. With d*exp(-k*d*d) the
-  // vertical derivative cannot invert the surface at the jaw line.
-  float jaw=uv.y-.491;
-  float lip=uFace*smoothstep(.781,.836,uv.x)*exp(-229.*jaw*jaw);
-  transformed.x+=lip*(.045*gasp-.021);
-  transformed.y+=lip*jaw*1.98*gasp;
-  vec2 eyeDistance=(uv-vec2(.741,.563))*vec2(10.,6.67);
-  float pupil=1.-smoothstep(.17,.40,length(eyeDistance));
-  transformed.xy+=uFace*pupil*vec2(.031*sin(uTime-.65),.014*cos(2.*uTime));
+  // Keep the upper lip on the snout. The lower jaw eases open from a
+  // hinge in the cheek and settles when the fish turns towards the lens.
+  float breath=(.5-.5*cos(3.*uTime-.22))*(.69+.31*cos(uTime));
+  float jaw=uv.y-.49;
+  float lip=uFace*smoothstep(.783,.867,uv.x)*exp(-162.*jaw*jaw);
+  float lower=1.-smoothstep(-.028,.017,jaw);
+  transformed.xy-=lip*lower*breath*vec2(.011,.048);
+  vec2 eyeDistance=(uv-vec2(.7346,.56045))*vec2(10.,6.67);
+  float pupil=1.-smoothstep(.15,.36,length(eyeDistance));
+  transformed.xy+=uFace*pupil*vec2(.014*sin(uTime-.65),.007*cos(2.*uTime));
   vVolume=(modelMatrix*vec4(transformed,1.)).xyz;
   #if defined(CR_PICTURE)
   if(uWrap.x>0.){
@@ -148,17 +145,23 @@ const deform = /* glsl */ `
       // Only the cropped edge curls into the wall. Pulling a narrow crop
       // out to a distant jamb turns hair into stripes.
       vec4 margin=vec4(uv.x,1.-uv.x,uv.y,1.-uv.y);
-      float arc=.008+.195*pow(abs(uv.y-.475)*1.9,2.);
+      // Sample the matte along the cut, averaging a few neighbouring rows
+      // so an isolated strand cannot pull the rest of the outline inwards.
+      float wide=smoothstep(.75,1.16,uWrap.z);
+      float edgeX=step(.5,uv.x);
+      float support=smoothstep(.025,.61,textureLod(alphaMap,vec2(edgeX,uv.y),5.).g);
+      float taper=mix(.074,.195,wide);
+      float arc=.003+support*taper*pow(abs(uv.y-.475)*1.9,2.);
       float cut=min(margin.x+1.-uEdge.x,margin.y+1.-uEdge.y)-arc;
       float crown=margin.w+1.-uEdge.w-.012-.112*pow(abs(uv.x-.5)*2.,2.);
-      float wide=smoothstep(.75,1.16,uWrap.z);
-      vPaper.y=smoothstep(.0,mix(.079,.027,wide),min(cut,crown));
-      float side=1.-smoothstep(-.006,.162,cut);
+      vPaper.y=smoothstep(.0,.026,min(cut,crown));
+      float side=1.-smoothstep(-.006,mix(.082,.162,wide),cut);
       // A shallow return gives the shoulder a rounded silhouette at the
       // largest orbit. Keep its tip local even with a very narrow lens.
-      float shoulder=1.-smoothstep(.045,.269,cut);
-      q.y-=.218*side*smoothstep(.57,.856,uv.y);
-      q.x+=(uEdge.y-uEdge.x)*shoulder*(.158+.144*cos((uv.y-.422)*9.15));
+      float shoulder=1.-smoothstep(.016,mix(.152,.269,wide),cut);
+      q.y-=mix(.125,.218,wide)*side*smoothstep(.57,.856,uv.y);
+      float curveY=uv.y-mix(.537,.422,wide);
+      q.x+=(uEdge.y-uEdge.x)*shoulder*(.148+.136*cos(curveY*9.15));
       float top=1.-smoothstep(.0,.132,crown);
       // At an oblique eye the cropped shoulder may reach the end of
       // a wall. Turn that margin under the metal side, without pulling
@@ -250,6 +253,7 @@ function configureSurface(material, layer, photo, segments, beauty) {
     uTail: { value: layer.tail },
     uFin: { value: layer.fin },
     uRear: { value: layer.rear },
+    uWater: layer.water,
     uDirect: { value: photo ? 0.71 : 0.77 }
   }
   if (photo) {
@@ -260,14 +264,15 @@ function configureSurface(material, layer, photo, segments, beauty) {
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, extras)
     const common =
-      'uniform vec4 uWrap; uniform vec4 uLayout; varying vec2 vPaper, vGround; varying float vField, vWater; varying vec3 vVolume;\n'
+      'uniform vec4 uWrap; uniform vec4 uLayout; varying vec2 vPaper, vGround; varying float vField; varying vec3 vVolume;\n'
     shader.vertexShader =
       common +
+      '#ifdef CR_CONTACTS\nuniform sampler2D alphaMap;\n#endif\n' +
       'uniform vec3 uEye;uniform vec3 uFit;uniform vec4 uEdge;uniform vec2 uJamb;uniform float uLip,uTime,uTail,uFin,uFace,uRear;\n' +
       shader.vertexShader.replace('#include <displacementmap_vertex>', deform)
     shader.fragmentShader =
       common +
-      'uniform sampler2D uField; uniform bool uMultisample; uniform float uTexel,uCliff,uDirect,uTime;\n' +
+      'uniform sampler2D uField; uniform bool uMultisample; uniform float uTexel,uCliff,uDirect,uTime,uWater,uFace;\n' +
       shader.fragmentShader.replace('#include <alphatest_fragment>', cliffs)
     if (beauty) {
       shader.fragmentShader = shader.fragmentShader
@@ -311,7 +316,7 @@ function configureSurface(material, layer, photo, segments, beauty) {
           #ifdef CR_CONTACTS
             outgoingLight*=vPaper.x;
           #endif
-          if(vWater>.5){
+          if(uWater>.5){
             // The part of the body still inside the tank picks up the
             // blue bounce. Caustics travel through world space over folds.
             float immersed=1.-smoothstep(-.78,1.9,vVolume.z);
@@ -324,6 +329,18 @@ function configureSurface(material, layer, photo, segments, beauty) {
             outgoingLight+=immersed*vec3(.002,.008,.024);
             outgoingLight+=vec3(.075,.148,.19)*caustic*(.054+.42*immersed+.33*glint);
             outgoingLight+=vec3(.089,.069,.036)*glint;
+          }
+          if(uFace>.5){
+            // The reflected light bank slides across the cornea as the
+            // eye turns. Keep the dark pupil clear of the body's sheen.
+            vec2 iris=(vGround-vec2(.7346,.56045))/vec2(.0294,.04575);
+            float dome=1.-smoothstep(.77,1.,length(iris));
+            vec2 sight=normalize(cameraPosition-vVolume).xy;
+            vec2 catchlight=iris-vec2(-.136,.43)-sight*vec2(.48,.27);
+            catchlight.y+=.41*catchlight.x*catchlight.x-.19*catchlight.x;
+            float gleam=exp(-dot(catchlight*catchlight,vec2(30.,116.)));
+            vec3 eye=diffuseColor.rgb*.84+vec3(1.28,1.55,1.72)*gleam;
+            outgoingLight=mix(outgoingLight,eye,dome);
           }
           #include <opaque_fragment>
           #if defined(ALPHA_TO_COVERAGE) || defined(CR_SOFT)
@@ -342,6 +359,7 @@ export function buildSubject(source, filters, mobile, clock) {
   const mouth = new THREE.Vector3()
   const { name, layers, aspect } = source
   const isPhoto = name === 'photo'
+  const water = { value: 0 }
   const grid = mobile ? 128 : 256
   const wrap = { value: new THREE.Vector4(0, 0, aspect, 0) },
     layout = { value: new THREE.Vector4() }
@@ -359,6 +377,7 @@ export function buildSubject(source, filters, mobile, clock) {
       depth,
       surface,
       clock,
+      water,
       edge,
       jamb,
       lip,
@@ -474,23 +493,23 @@ export function buildSubject(source, filters, mobile, clock) {
       }
       mesh.material.normalScale?.setScalar(0.67 * state.relief)
     }
-    const water = name === 'silk'
-    const framing = water && !physical ? 0.85 : 1
+    const fish = name === 'silk'
+    const framing = fish && !physical ? 0.85 : 1
     const focus = source.photo?.focus ?? [0, 0, 1]
     const size =
-      (water ? framing : 0.99) *
+      (fish ? framing : 0.99) *
       (inset ? 0.785 : isPhoto && !source.photo.picture && aspect < 0.83 ? 1.073 : 1) *
       state.scale *
       focus[2] *
-      (water ? (portrait ? 0.995 + 0.039 * travel : 0.868 + 0.157 * travel) : 0.955 + 0.065 * travel)
+      (fish ? (portrait ? 0.995 + 0.039 * travel : 0.868 + 0.157 * travel) : 0.955 + 0.065 * travel)
     items.forEach(({ mesh }) => mesh.position.set(-w * focus[0], -h * focus[1], 0))
     // Keep the fin projection and shadow depth when making room for the signs.
     root.scale.set(size, size, size / framing)
     const hover = inset ? 0.035 : 0.1
     root.position.set(
-      state.x + (water ? (portrait ? 0.215 : 0.345) : 0.08) * Math.sin(t),
+      state.x + (fish ? (portrait ? 0.215 : 0.345) : 0.08) * Math.sin(t),
       state.y +
-        (water
+        (fish
           ? (physical ? -0.53 : -0.67) - 0.26 * travel
           : inset
             ? -0.25
@@ -498,7 +517,7 @@ export function buildSubject(source, filters, mobile, clock) {
         hover * Math.sin(t + 0.35),
       -1.02 +
         push *
-          (water
+          (fish
             ? portrait
               ? 1.24 + 1.225 * travel
               : 0.61 + 1.86 * travel
@@ -510,10 +529,10 @@ export function buildSubject(source, filters, mobile, clock) {
     )
     root.rotation.set(
       0.06 * Math.cos(t),
-      (water ? 0.12 : 0.19) * Math.sin(t + 0.4) + (isPhoto ? (0.35 * state.yaw * Math.PI) / 180 : 0),
-      (water ? 0.068 : 0.01) + 0.065 * Math.sin(t - 0.9)
+      (fish ? 0.12 : 0.19) * Math.sin(t + 0.4) + (isPhoto ? (0.35 * state.yaw * Math.PI) / 180 : 0),
+      (fish ? 0.068 : 0.01) + 0.065 * Math.sin(t - 0.9)
     )
-    if (water) {
+    if (fish) {
       root.updateMatrixWorld()
       mouth.set(2.16, -0.024, 0.415 * amplitude).applyMatrix4(root.matrixWorld)
     }
@@ -535,8 +554,10 @@ export function buildSubject(source, filters, mobile, clock) {
     dispose,
     background,
     source,
+    water,
     grid,
     eye: eye.value,
+    jamb: jamb.value,
     placement: placement.value,
     mouth
   }

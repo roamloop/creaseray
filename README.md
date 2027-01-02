@@ -1,22 +1,24 @@
-# CreaseRay
+# CreaseRay v1.1.0
 
-**[Open Live Studio](https://roamloop.github.io/creaseray/)** · [16:9 reel](https://github.com/roamloop/creaseray/releases/download/v1.0.0/hero-wide-16x9.mp4) · [9:16 reel](https://github.com/roamloop/creaseray/releases/download/v1.0.0/hero-reel-9x16.mp4) · [Fold a sample](https://github.com/roamloop/creaseray/releases/download/v1.0.0/fold.pdf) · [Setup](#setup) · [中文快速开始](#中文快速开始)
+**[Open Live Studio](https://roamloop.github.io/creaseray/)** · [16:9 reel](https://github.com/roamloop/creaseray/releases/latest/download/hero-wide-16x9.mp4) · [9:16 reel](https://github.com/roamloop/creaseray/releases/latest/download/hero-reel-9x16.mp4) · [Fold a sample](https://github.com/roamloop/creaseray/releases/latest/download/fold.pdf) · [Setup](#setup) · [简体中文](README.zh-CN.md)
 
-[![A veiltail swims past the illuminated corner. Its rear fin stays behind the sill.](proof/hero-loop.gif)](https://github.com/roamloop/creaseray/releases/download/v1.0.0/hero-wide-16x9.mp4)
+[![A veiltail reaches past the corner. Its near fin hangs over the lit sill while its rear fin disappears behind it.](public/og-preview.png)](https://roamloop.github.io/creaseray/)
 
-Turn a photo into a moving corner billboard. Drag to see the depth, save a loop or print a foldable model. Your photo stays in the browser.
+Turn a photo into a moving corner billboard. Drag to see the depth, save a six-second loop, or open **Fold / Print** to put the same scene on your desk. Your photo stays in the browser.
 
-[![The original retriever photo beside the rendered billboard](proof/before-after.png)](https://github.com/roamloop/creaseray/releases/download/v1.0.0/photo-reel-9x16.mp4)
+The video and PDF links point to the latest published release. The gallery below shows published examples. To try the v1.1.0 changes locally, follow [Setup](#setup).
 
-| [Print at actual size](https://github.com/roamloop/creaseray/releases/download/v1.0.0/fold.pdf) | [View from the marked eye position](proof/fold-view.png) |
+[![The original retriever photo beside the rendered billboard](proof/before-after.png)](https://github.com/roamloop/creaseray/releases/latest/download/photo-reel-9x16.mp4)
+
+| [Print at actual size](https://github.com/roamloop/creaseray/releases/latest/download/fold.pdf) | [View from the marked eye position](proof/fold-view.png) |
 | --- | --- |
-| [![A4 sheet with cut and fold marks](proof/fold-preview.png)](https://github.com/roamloop/creaseray/releases/download/v1.0.0/fold.pdf) | [![The exported pixels projected back onto the two faces](proof/fold-view.png)](proof/strip.png) |
+| [![A4 sheet with cut and fold marks](proof/fold-preview.png)](https://github.com/roamloop/creaseray/releases/latest/download/fold.pdf) | [![The exported pixels projected back onto the two faces](proof/fold-view.png)](proof/strip.png) |
 
-[Watch the photo reel](https://github.com/roamloop/creaseray/releases/download/v1.0.0/photo-reel-9x16.mp4) · [Compare three portrait crops](proof/portrait-export.png) · [Compare depth settings](proof/relief-study.png) · [Inspect the controller strip](proof/strip.png)
+[Watch the photo reel](https://github.com/roamloop/creaseray/releases/latest/download/photo-reel-9x16.mp4) · [Compare three portrait crops](proof/portrait-export.png) · [Compare depth settings](proof/relief-study.png) · [Inspect the controller strip](proof/strip.png)
 
 ## Setup
 
-If you already have `dist/`, run `npm start` and open [the studio on this computer](http://127.0.0.1:4173/). The included `Open CreaseRay.command` launcher can also build the app and open a free local port. Keep the terminal open during use. Stop it with Control-C.
+If you already have `dist/`, run `npm start` and open [the studio on this computer](http://127.0.0.1:4173/). Keep the terminal open during use. Stop it with Control-C.
 
 From source, use Node.js 22.12 or later and a browser with hardware-accelerated WebGL 2.
 
@@ -36,8 +38,8 @@ Use HTTP on loopback or HTTPS for workers, WebGPU and WebCodecs. Serve the folde
 
 1. 直接打开 **[在线工作室](https://roamloop.github.io/creaseray/)**，或在本地运行 `npm ci --ignore-scripts`、`npm run build`、`npm start`（需 Node.js 22.12+）。
 2. 点右上角 **中文**，拖入照片。拖动画面看侧面，点 **修整蒙版** 可以保留或移除细节。照片只在本机处理。
-3. 选 **9:16** 或 **16:9**，点 **导出** 保存六秒短片。点旁边的箭头可预览设计视点，拖动滑块选帧，下载折纸 PDF 或 LED 展开图。按实际大小打印。
-4. 实测屏幕请打开 **屏幕设置与 OBJ**。返回时选 **保存交互网页**，下次直接用浏览器打开保存的 HTML。
+3. 选 **9:16** 或 **16:9**，点 **导出** 保存六秒短片。点 **折纸打印** 预览折起后的效果，拖动滑块选帧，下载 A4 或美式信纸 PDF。按实际大小打印。
+4. 点 **导出** 旁的箭头可下载 LED 展开图，或打开 **屏幕设置与 OBJ** 输入实测参数。返回时选 **保存交互网页**，下次直接用浏览器打开保存的 HTML。
 
 ## Make a clip
 
@@ -48,11 +50,11 @@ Use HTTP on loopback or HTTPS for workers, WebGPU and WebCodecs. Serve the folde
 
 | Output | File |
 | --- | --- |
-| [Vertical reel](https://github.com/roamloop/creaseray/releases/download/v1.0.0/hero-reel-9x16.mp4) or [widescreen](https://github.com/roamloop/creaseray/releases/download/v1.0.0/hero-wide-16x9.mp4) | 1080 × 1920 or 1920 × 1080, 6 seconds at 30 fps |
+| [Vertical reel](https://github.com/roamloop/creaseray/releases/latest/download/hero-reel-9x16.mp4) or [widescreen](https://github.com/roamloop/creaseray/releases/latest/download/hero-wide-16x9.mp4) | 1080 × 1920 or 1920 × 1080, 6 seconds at 30 fps |
 | [Animated GIF](proof/hero-loop.gif) | 480 × 300, 6 seconds at 15 fps, 128 colors, infinite loop |
 | Still image | PNG of the current view and frame |
-| [A4](https://github.com/roamloop/creaseray/releases/download/v1.0.0/fold.pdf) or [US Letter](https://github.com/roamloop/creaseray/releases/download/v1.0.0/fold-letter.pdf) | Landscape PDF with trim marks, 50 mm ruler and viewing diagrams |
-| [Raw LED strip](proof/strip.png) or [moving LED strip](https://github.com/roamloop/creaseray/releases/download/v1.0.0/strip-loop.mp4) | 2720 × 770, split after column 1360. The six-second movie holds one design eye. |
+| [A4](https://github.com/roamloop/creaseray/releases/latest/download/fold.pdf) or [US Letter](https://github.com/roamloop/creaseray/releases/latest/download/fold-letter.pdf) | Landscape PDF with trim marks, 50 mm ruler and viewing diagrams |
+| [Raw LED strip](proof/strip.png) or [moving LED strip](https://github.com/roamloop/creaseray/releases/latest/download/strip-loop.mp4) | 2720 × 770, split after column 1360. The six-second movie holds one design eye. |
 | [Studio rig](proof/rig.json) | JSON with dimensions, signed bend, eye position, pixel counts and gaps |
 | [Offline project](proof/desktop-project-reopened-1440.png) | Editable, self-contained HTML with the active composition and original presets |
 
@@ -66,7 +68,9 @@ Choose **Save offline project**. Open the resulting HTML in a browser, edit it a
 
 ## Fold or calibrate a display
 
-Open the export menu and scrub the [design-eye preview](proof/desktop-uncut-plate-1440.png) under **Print & display**. The preview uses the exported strip pixels. One fit covers the entire motion so the subject can cross the illustrated sill while staying inside the physical panels. Pick a frame for the PDF and PNG. For the [example A4 sheet](proof/fold-preview.png), print at **100%**, check the ruler, trim and fold at 134.5 mm. Both outer edges recede from you at a 90° inside angle. Center one eye 308.6 mm in front of the crease and 35.2 mm below its midpoint. Use the dimensions on your own sheet when you change the camera or paper size.
+Open **Fold / Print** in the top bar. Drag the slider to see the folded scene from the marked eye position, then choose **A4** or **US Letter** to save that frame as a PDF. The [design-eye preview](proof/desktop-uncut-plate-1440.png) uses the same pixels as the LED strip in **Export → Print & display**. One fit covers the entire motion so the subject can cross the illustrated sill while staying inside the physical panels.
+
+For the [example A4 sheet](proof/fold-preview.png), print at **100%**, check the ruler, trim and fold at 134.5 mm. Both outer edges recede from you at a 90° inside angle. Center one eye 308.6 mm in front of the crease and 35.2 mm below its midpoint. Use the dimensions on your own sheet when you change the camera or paper size.
 
 The studio rig uses two 6800 × 3850 mm faces at 5 mm pitch. Automatic orbit uses a centered design eye for physical exports. Dragging chooses an off-center one. Split the example strip into two 1360 × 770 panels in reading order.
 
@@ -102,16 +106,18 @@ For an MCP client, set `command` to `node`, replace the example directories with
 }
 ```
 
-Call `creaseray_render` with `{"asset":"poster.png"}`. Use `--rig` instead of `--wall` for a measured rig, or omit both for [named dimensions](SKILL.md#copy-the-measurements). The client receives local paths, panel dimensions, split position and a small preview. `npm run bundle:mcp` makes the local 1.0.0 MCPB archive and checks the digest in [server.json](server.json). Release downloads are attached to GitHub Release [v1.0.0](https://github.com/roamloop/creaseray/releases/tag/v1.0.0).
+Call `creaseray_render` with `{"asset":"poster.png"}`. Use `--rig` instead of `--wall` for a measured rig, or omit both for [named dimensions](SKILL.md#copy-the-measurements). The client receives local paths, panel dimensions, split position and a small preview.
+
+Run `npm run bundle:mcp` to create `release/creaseray-1.1.0.mcpb` locally and check its SHA-256 against [server.json](server.json). See [published releases](https://github.com/roamloop/creaseray/releases) for downloads.
 
 ## Rendering and tests
 
 Three.js renders displaced surfaces, shadows and an inset room in WebGL 2. Compare [left](proof/desktop-orbit-left-1440.png) and [right](proof/desktop-orbit-right-1440.png) or inspect the [LED close-up](proof/led-macro.png). The photo worker limits the longest edge to 1024 px. Use inputs within 64 MiB and 110 megapixels. A single view cannot reveal hidden surfaces. Cropped limbs, hair and reflections may need a transparent PNG or a mask edit.
 
 - `npm test` runs offline unit and compatibility tests. `npm run test:mcp` checks the unpacked CLI and stdio server.
-- `npm run test:pages` builds the slim site and checks startup with network interception. `npm run test:hub` additionally tests live model downloads and browser caching with the retriever fixture.
+- `npm run test:pages` builds the slim site and checks startup with network interception, the 28 MiB size limit, and fin clearance on short laptops in both languages. `npm run test:hub` additionally tests live model downloads and browser caching with the retriever fixture.
 - `npm run test:reference` compares 33 calibrated outputs with the recorded 0.3.0 digests. After `npm run proof`, `npm run test:stage2` tests portrait reels, plate fit, mask edits and the return dialog. It recreates the three local portrait MP4s from the retriever and checks all eight media files at full resolution.
-- `npm run check` covers both builds, browser interactions, export playback, paper, measured tools, offline reopen and distribution checks. The full suite uses Chrome, Python 3, unzip, FFmpeg, ffprobe, Poppler and the three [local CC0 fixtures](THIRD_PARTY_NOTICES.md#local-test-photographs). Their JPEG files are intentionally ignored. Follow the [restore commands](THIRD_PARTY_NOTICES.md#restore-the-test-inputs) before the browser tests. `npm run art` regenerates the original sample layers.
+- `npm run check` covers both builds, browser interactions, export playback, paper, measured tools, offline reopen and distribution checks. The full suite uses Chrome, Python 3, unzip, FFmpeg, ffprobe, Poppler and the three [local CC0 fixtures](THIRD_PARTY_NOTICES.md#local-test-photographs). Their JPEG files are intentionally ignored. Follow the [restore commands](THIRD_PARTY_NOTICES.md#restore-the-test-inputs) before the browser tests. `npm run art` regenerates the sample layers. `npm run cards -- --social` renders the 1200 × 630 social image in Chrome.
 - `npm run review` serves the complete studio and named review files on loopback.
 
 The original code and sample artwork use [Apache-2.0](LICENSE). [Third-party notices](THIRD_PARTY_NOTICES.md) include model revisions, photograph credits and source links for [MPL-2.0](public/licenses/MPL-2.0.txt) components.

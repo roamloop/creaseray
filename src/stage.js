@@ -148,8 +148,10 @@ export function createStage(canvas, mobile) {
     if (designEye) subject.eye.fromArray(designEye).multiplyScalar(0.001)
     else subject.eye.copy(camera.position)
     subject.pose(state, t, portrait, !!designEye)
-    air.mesh.visible = subject.source.name === 'silk'
-    if (air.mesh.visible) air.update(phase, subject.mouth)
+    // The tank, its wall reflections and the fish share one water setting.
+    air.mesh.visible = state.stage === 'night' && subject.source.name === 'silk'
+    subject.water.value = Number(air.mesh.visible)
+    if (air.mesh.visible) air.update(phase, subject)
   }
   let linked = false
   function draw(state, phase) {

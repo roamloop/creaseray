@@ -52,7 +52,7 @@ async function cachedFiles(page, requests) {
   for (const f of files) assert.equal(f.hash, allowed.get(f.url), f.url)
   return { matched: files.length, bytes: files.reduce((n, f) => n + f.bytes, 0) }
 }
-async function exercise(browser, site, viewport, small = false) {
+async function exercise(browser, site, viewport, layoutOnly = '') {
   const monitor = {
     consoleErrors: 0,
     pageErrors: 0,
@@ -66,7 +66,7 @@ async function exercise(browser, site, viewport, small = false) {
   const { p, open } = await studio(browser, site, monitor, {
     viewport,
     pages: true,
-    isMobile: small || viewport === mobile
+    isMobile: layoutOnly === 'phone' || viewport === mobile
   })
   const ctx = p.context(),
     requests = [],
@@ -133,25 +133,38 @@ async function exercise(browser, site, viewport, small = false) {
     disclosure.push({ label, size: info.size, lines: info.lines })
   }
   await layout('default')
-  const bytes = await p.locator('#scene').evaluate(c => c.toDataURL().split(',')[1])
-  const rgb = await sharp(Buffer.from(bytes, 'base64'))
-    .resize(viewport.width, viewport.height)
-    .removeAlpha()
-    .raw()
-    .toBuffer()
-  const fin = silhouette(rgb, viewport.width, viewport.height, true).bottom
-  const dockGap = (await p.locator('#dock').boundingBox()).y - fin - 1
-  assert.ok(dockGap >= 0, 'dock crosses the lower fin')
+  // Read the unobscured canvas. A screen grab would miss the very part
+  // of the fin covered by a misplaced dock.
+  const laptop = layoutOnly === 'laptop'
+  const clearance = async () => {
+    assert.ok(await p.locator('#disclosure').isVisible())
+    const bytes = await p.locator('#scene').evaluate(c => c.toDataURL().split(',')[1])
+    const rgb = await sharp(Buffer.from(bytes, 'base64'))
+      .resize(viewport.width, viewport.height)
+      .removeAlpha()
+      .raw()
+      .toBuffer()
+    const fin = silhouette(rgb, viewport.width, viewport.height, true).bottom
+    const dockGap = (await p.locator('#dock').boundingBox()).y - fin - 1
+    assert.ok(dockGap >= (laptop ? 12 : 0), 'lower fin clearance ' + dockGap + 'px')
+    if (laptop) assert.ok((await p.locator('#open').boundingBox()).height >= 45)
+    return { fin, dockGap }
+  }
+  const { fin, dockGap } = await clearance()
   const cold = { ...monitor }
-  if (small) {
-    await p.screenshot({ path: 'proof/pages-' + viewport.width + '.png', scale: 'css' })
+  if (layoutOnly) {
+    const size = viewport.width + (laptop ? 'x' + viewport.height : '')
+    await p.screenshot({ path: 'proof/pages-' + size + '.png', scale: 'css' })
     await click(p, '#lang')
     await layout('Chinese')
+    assert.match(await p.locator('#disclosure').innerText(), /照片/)
+    const zh = await clearance()
+    if (laptop) console.log(size + ' fin clearance (EN / ZH)', dockGap, '/', zh.dockGap, 'px')
     await click(p, '#lang')
     await click(p, '#got-it')
     await p.locator('#hint').waitFor()
     const cueGap = (await p.locator('#hint').boundingBox()).y - fin - 1
-    assert.ok(cueGap >= 0, 'cue crosses the lower fin')
+    assert.ok(cueGap >= (laptop ? 12 : 0), 'orbit cue clearance ' + cueGap + 'px')
     await p.close()
     for (const k of [
       'externalRequests',
@@ -164,7 +177,7 @@ async function exercise(browser, site, viewport, small = false) {
     ])
       assert.equal(monitor[k], 0, k)
     assert.deepEqual([...violations, ...networkErrors], [])
-    return { viewport, first, cold, layouts, disclosure, fin, dockGap, cueGap, monitor }
+    return { viewport, first, cold, layouts, disclosure, fin, dockGap, zh, cueGap, monitor }
   }
   assert.ok(await p.locator('#disclosure').isVisible())
   assert.match(await p.locator('#disclosure').innerText(), /Hugging Face/)
@@ -312,7 +325,7 @@ async function exercise(browser, site, viewport, small = false) {
 }
 const result = await temporary(async () => {
   const bundle = await measure('dist-pages')
-  const endpoint = await serve(0, false, true, live ? '/creaseray/' : '/')
+  const endpoint = await serve(0, false, true, '/creaseray/')
   let browser
   try {
     browser = await launch()
@@ -325,7 +338,14 @@ const result = await temporary(async () => {
       [568, 320],
       [844, 390]
     ])
-      small.push(await exercise(browser, site, { width, height }, true))
+      small.push(await exercise(browser, site, { width, height }, 'phone'))
+    const laptops = []
+    for (const [width, height] of [
+      [1280, 621],
+      [1280, 720],
+      [1366, 650]
+    ])
+      laptops.push(await exercise(browser, site, { width, height }, 'laptop'))
     return {
       source: live ? 'live HTTPS' : 'landing only',
       mount: site.pathname,
@@ -333,7 +353,8 @@ const result = await temporary(async () => {
       bundle,
       desktop: desktopCheck,
       mobile: mobileCheck,
-      small
+      small,
+      laptops
     }
   } finally {
     await browser?.close()

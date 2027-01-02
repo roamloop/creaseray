@@ -3,7 +3,7 @@ name: creaseray
 description: Make a pop-out photo, relief panorama or shaded OBJ on a two-panel corner, or project an existing PNG sequence. Use for a folded A4 or Letter illusion, an anamorphic corner display, or replacing a graphic on a measured screen. Produces a flat strip, interactive preview and print proof locally.
 ---
 
-# CreaseRay 1.0.0
+# CreaseRay 1.1.0
 
 Use Node 22.12+ and the `creaseray.mjs` beside this file. Set `ENGINE` to its absolute path and run from the intended output directory.
 

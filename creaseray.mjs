@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // CreaseRay • SPDX-License-Identifier: Apache-2.0
-// Adapted for the CreaseRay 1.0.0 studio and local stdio bundle.
+// Adapted for the CreaseRay 1.1.0 studio and local stdio bundle.
 // One geometry kernel runs in Node and in the exported HTML. All distances are millimetres.
 import {
   readdirSync,
@@ -23,7 +23,7 @@ import { spawn } from "node:child_process";
 import { networkInterfaces } from "node:os";
 import { createInterface } from "node:readline";
 
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 
 // Coordinates: the hinge is vertical at the origin, +x right, +y up, +z toward the viewer.
 // "bend" is the signed turn from flat. Positive brings both outer edges toward you.

@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { spawnSync, execFileSync } from 'node:child_process'
-import { copyFile } from 'node:fs/promises'
+import { copyFile, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { json, temporary } from './studio-kit.mjs'
 const operands = ['PRIVATE_TERMS', 'OLD_SIGNS', 'BLOCKED_MODEL', 'AMBIGUOUS_SIGN']
@@ -58,6 +58,7 @@ checks.push(
   )
 )
 checks.push(scan('native tooling', ['-ai', '--no-ignore', '-l', 'sharp|libvips', 'dist', 'dist-pages']))
+const { version } = JSON.parse(await readFile('package.json', 'utf8'))
 const paths = [
   ...['bridge', 'retriever', 'camera'].map(name => 'tests/fixtures/' + name + '.jpg'),
   'proof/desktop-real-camera-1440.png',
@@ -66,7 +67,7 @@ const paths = [
   'public/models/any',
   'dist/index.html',
   'dist-pages/index.html',
-  'release/creaseray-1.0.0.mcpb'
+  `release/creaseray-${version}.mcpb`
 ]
 const ignored = await temporary(async dir => {
   await copyFile('.gitignore', join(dir, '.gitignore'))

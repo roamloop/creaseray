@@ -1,6 +1,6 @@
 # Third-party notices
 
-CreaseRay 1.0.0 ships the [Apache-2.0 license](LICENSE), [plain-text notices](public/NOTICE.txt) and [license texts](public/licenses/). Both static builds copy those notices and texts to their root and `licenses/`. The single-file WebGL project carries the rendering and export notices in its `studio-notices` JSON block. Its own photo remains the responsibility of the person who saved it.
+CreaseRay 1.1.0 ships the [Apache-2.0 license](LICENSE), [plain-text notices](public/NOTICE.txt) and [license texts](public/licenses/). Both static builds copy those notices and texts to their root and `licenses/`. The single-file WebGL project carries the rendering and export notices in its `studio-notices` JSON block. Its own photo remains the responsibility of the person who saved it.
 
 ## Browser software
 

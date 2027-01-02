@@ -1,0 +1,48 @@
+{
+  "manifest_version": "0.3",
+  "name": "creaseray",
+  "display_name": "CreaseRay",
+  "version": "1.1.0",
+  "description": "Turn local artwork into a calibrated corner display, printable fold or interactive page.",
+  "author": {
+    "name": "RoamLoop Maintainers",
+    "email": "maintainers@roamloop.org"
+  },
+  "license": "Apache-2.0",
+  "server": {
+    "type": "node",
+    "entry_point": "creaseray.mjs",
+    "mcp_config": {
+      "command": "node",
+      "args": [
+        "${__dirname}/creaseray.mjs",
+        "--mcp",
+        "--assets",
+        "${user_config.art}",
+        "--out",
+        "${user_config.proofs}"
+      ]
+    }
+  },
+  "tools": [
+    {
+      "name": "creaseray_render",
+      "description": "Render a local PNG or OBJ with a measured rig, or use the built-in paper example."
+    }
+  ],
+  "compatibility": { "runtimes": { "node": ">=22.12.0" } },
+  "user_config": {
+    "art": {
+      "type": "directory",
+      "title": "Artwork folder",
+      "description": "Read PNG and OBJ files from this folder.",
+      "required": true
+    },
+    "proofs": {
+      "type": "directory",
+      "title": "Output folder",
+      "description": "Create one subfolder for each local render.",
+      "required": true
+    }
+  }
+}

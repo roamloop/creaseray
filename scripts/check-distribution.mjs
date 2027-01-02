@@ -22,7 +22,7 @@ function verifyModel(data, expected) {
 export async function measure(root) {
   const pages = root === 'dist-pages'
   assert.ok(pages || root === 'dist')
-  const assets = new Set(['NOTICE.txt', 'mark.svg'])
+  const assets = new Set(['NOTICE.txt', 'mark.svg', 'og-preview.png'])
   for (const dir of ['art', 'licenses']) {
     for (const f of await readdir('public/' + dir)) assets.add(dir + '/' + f)
   }
@@ -56,6 +56,19 @@ export async function measure(root) {
     } else if (!required.delete(file)) assert.match(file, /^assets\/[\w.-]+\.(wasm|js|css)$/)
     if (file === 'workbench.html')
       assert.ok(!data.includes('https://cdn.jsdelivr.net/'), 'standalone opt-in loader in app')
+    if (file === 'og-preview.png') {
+      assert.equal(data.subarray(1, 4).toString(), 'PNG')
+      assert.deepEqual([data.readUInt32BE(16), data.readUInt32BE(20)], [1200, 630])
+    }
+    if (file === 'index.html') {
+      const head = data.toString().split('</head>')[0]
+      assert.match(head, /property="og:title"\s+content="[^"]+"/)
+      assert.match(head, /property="og:description"\s+content="[^"]+"/)
+      const url = 'https://roamloop.github.io/creaseray/'
+      assert.ok(head.includes(`property="og:url" content="${url}"`))
+      assert.ok(head.includes(`property="og:image" content="${url}og-preview.png"`))
+      assert.ok(head.includes('name="twitter:card" content="summary_large_image"'))
+    }
     const kind = file.startsWith('art/')
       ? 'art'
       : file.startsWith('licenses/') || file === 'NOTICE.txt'
@@ -72,7 +85,7 @@ export async function measure(root) {
   }
   assert.deepEqual([...assets, ...expected.keys(), ...required], [])
   const total = Object.values(totals).reduce((n, v) => n + v, 0)
-  if (pages) assert.ok(total < 30 * mib, 'Pages exceeds the total budget')
+  if (pages) assert.ok(total <= 28 * mib, 'Pages exceeds the 28 MiB budget')
   const largest = entries.reduce((a, b) => (a.bytes > b.bytes ? a : b))
   if (pages) assert.match(largest.file, /ort-wasm-simd-threaded\.jsep-.*\.wasm$/)
   const ort = await readFile('node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.wasm')

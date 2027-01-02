@@ -222,9 +222,10 @@ export function buildCabinet(look, angle, clock, relief, portrait = false) {
   root.userData.physical = physical
   const uniforms = {
     physical,
-    water: { value: source.name === 'silk' ? 1 : 0 },
+    water: relief.water,
     plate: { value: background?.texture || color },
     hasImage: { value: background ? 1 : 0 },
+    photoShadow: { value: background ? 1 : source.photo ? 0.72 : 0 },
     clockPhase: clock,
     stageStyle: { value: look.id },
     tint,

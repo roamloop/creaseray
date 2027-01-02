@@ -1,5 +1,5 @@
-// Render the stage picker thumbnails from the same materials as the editor.
-// A separate diagnostic view magnifies the unoccupied display for inspection.
+// Use the editor's renderer for the stage picker, diagnostic view and
+// social preview. Pass --social to regenerate just the preview.
 import sharp from 'sharp'
 import { createServer } from 'vite'
 import { launch } from './chrome.mjs'
@@ -22,12 +22,18 @@ const images = await temporary(async () => {
     })
     await p.goto(server.resolvedUrls.local[0])
     await p.waitForFunction(() => document.documentElement.dataset.ready === '1')
-    const result = await p.evaluate(async () => {
+    const result = await p.evaluate(async social => {
       const { createStage, initial } = await import('/src/stage.js')
-      const { photoSource } = await import('/src/relief.js')
+      const { photoSource, sampleSource } = await import('/src/relief.js')
       const canvas = document.createElement('canvas')
       const view = createStage(canvas, false)
       try {
+        const images = {}
+        view.size(2400, 1260, 'wide')
+        view.setSource(await sampleSource('silk'))
+        view.draw({ ...initial, zoom: 1.23 }, 0)
+        images.preview = canvas.toDataURL().split(',')[1]
+        if (social) return images
         view.size(760, 496)
         view.setSource(
           photoSource({
@@ -40,7 +46,6 @@ const images = await temporary(async () => {
           })
         )
         const state = { ...initial, manual: true, yaw: -9, zoom: 1.1 }
-        const images = {}
         for (const stage of ['night', 'dusk', 'gallery']) {
           view.draw({ ...state, stage }, 0)
           images[stage] = canvas.toDataURL().split(',')[1]
@@ -52,7 +57,7 @@ const images = await temporary(async () => {
       } finally {
         view.dispose()
       }
-    })
+    }, process.argv.includes('--social'))
     if (errors.length) throw new Error(errors.join('\n'))
     return result
   } finally {
@@ -62,11 +67,18 @@ const images = await temporary(async () => {
 })
 for (const [stage, image] of Object.entries(images)) {
   const rgb = Buffer.from(image, 'base64')
-  if (stage === 'closeup') await sharp(rgb).png().toFile('proof/led-macro.png')
+  if (stage === 'preview') {
+    await sharp(rgb)
+      .resize(1200, 630)
+      .removeAlpha()
+      .png({ compressionLevel: 9 })
+      .toFile('public/og-preview.png')
+  } else if (stage === 'closeup') await sharp(rgb).png().toFile('proof/led-macro.png')
   else
     await sharp(rgb)
       .resize(190, 124)
       .webp({ quality: 90 })
       .toFile('public/art/' + stage + '-stage.webp')
 }
-console.log('Rendered all three cabinet cards and a 60× LED close-up.')
+console.log('Rendered the 1200 × 630 social preview.')
+if (images.closeup) console.log('Rendered all three cabinet cards and a 60× LED close-up.')
